@@ -12,7 +12,8 @@ Running log of what was built, tried and decided. Newest first.
 - Added an MIT licence for the code. SRD text remains CC-BY-4.0.
 - CI had failed since the Cloudflare move because it still packaged the old
   static site. Playwright now runs against the Cloudflare build.
-- Local checks before deploy are recorded with the release below.
+- Checks: svelte-check 0 errors / 0 warnings, 193/193 unit tests, 7/7 Playwright, GitHub CI run 52374766788 passed.
+- Deployed to `https://campaign-forge.danjns.workers.dev`. Live phone and desktop checks: a level 5 fighter with Constitution 16 shows 49 HP, damage and a longsword attack work, and the live rules data has only the 12 SRD subclasses.
 
 ## 2026-12-28 — Cloudflare Workers + D1 deployed; sync off until invite code
 

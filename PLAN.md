@@ -192,7 +192,7 @@ Still dormant / later:
 - **Invite code set securely**: `INVITE_CODE` saved through the OpenBot secure form and set on Cloudflare; sync is enabled. Live URL: `https://campaign-forge.danjns.workers.dev`.
 - **Validation**: 115/115 unit tests, svelte-check 0 errors / 0 warnings, production build green; live app, `/api/health` (`syncConfigured: true`) and Group sync UI verified.
 
-## Playable sheet and open-source cleanup (built 2026-12-28, not yet deployed)
+## Playable sheet and open-source cleanup (deployed 2026-12-28)
 
 - **Sheet fixes**: maximum HP now adds the Constitution modifier at every level,
   and Passive Perception includes Perception proficiency.
