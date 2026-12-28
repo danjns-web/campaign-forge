@@ -4,11 +4,11 @@ D&D 5e table toolkit for any group: SRD compendium, playable character sheets
 (current and temporary HP, death saves, hit dice, short and long rests, weapon
 attacks, spells with slots and concentration, SRD class features, subclasses and
 level-up) with sheet-side dice rolling (Normal/Advantage/Disadvantage), a full
-dice roller, homebrew content
-(monsters/NPCs/items), campaigns with journal + initiative tracker, an original
-battle table (`/vtt`) with saved 8×8 maps, tokens, fog, undo/redo, token HP and
-SRD condition labels plus optional local backgrounds, and full local backup /
-restore (`/backup`) to one versioned JSON file. Free to use at
+dice roller, homebrew content (monsters/NPCs/items), campaigns with journal +
+initiative tracker, an original battle table (`/vtt`) with saved maps, adjustable
+grid sizes, pan/zoom, tokens, fog, undo/redo, token HP and SRD condition labels
+plus optional local backgrounds, live DM/player rooms (`/rooms`), and full local
+backup / restore (`/backup`) to one versioned JSON file. Free to use at
 <https://campaign-forge.danjns.workers.dev>, hosted on Cloudflare Workers.
 
 **Your data stays in your browser:** every record is saved in this browser's
@@ -64,6 +64,18 @@ Campaign detail pages link to `/vtt?campaign={id}`; that view filters maps and
 party tokens to the campaign. The VTT uses an original grid and does not copy
 external map art or VTT code. SRD content remains subject to the attribution
 above.
+
+## Live rooms
+
+Open **Rooms** (`/rooms`) to host a room as DM or join with a link. The DM approves
+players, assigns tokens, loads a saved map and paints fog. Players can move only
+assigned tokens and receive a fog-safe board; hidden token IDs are not included in
+player assignment data. Rooms use a separate Cloudflare Worker,
+`campaign-forge-rooms`, with SQLite-backed Durable Objects.
+
+Video calling is **not enabled yet**. The call code is a draft and returns a
+configuration error until Cloudflare Realtime credentials and Worker bindings are
+configured. Do not enter or enable paid Realtime services without Dan's approval.
 
 ## Backup & restore
 
@@ -145,6 +157,18 @@ step that generates the SRD data bundle.
 
 The invite code is a Worker secret named `INVITE_CODE` and is never committed.
 Character and dice sync is refused until it is set.
+
+The separate live-rooms Worker is deployed from `live/rooms/` after installing
+its local delegate:
+
+```bash
+cd live/rooms
+npm install
+npx cf deploy
+```
+
+Video remains disabled until Realtime credentials and bindings are explicitly
+configured; see `live/calls/README.md`.
 
 ## Licence
 

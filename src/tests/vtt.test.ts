@@ -22,12 +22,23 @@ import {
 	tokenStatusLabel,
 	undoMap,
 	visibleTokens,
+	addDrawing,
+	eraseDrawingsAt,
+	fogRectangle,
+	moveToken as moveTokenAgain,
+	paintFog,
+	resizeLoss,
+	resizeMap,
+	rulerFeet,
+	setTokenSize,
+	tokenFootprint,
+	visibleDrawings,
 	type BattleMap,
 	type VttToken
 } from '#lib/core/vtt.ts';
 
-function token(id: string, x: number, y: number): VttToken {
-	return { id, name: id, source: 'manual', refId: null, x, y, hp: null, conditions: [] };
+function token(id: string, x: number, y: number, size: VttToken['size'] = 'medium'): VttToken {
+	return { id, name: id, source: 'manual', refId: null, x, y, hp: null, conditions: [], size, image: null };
 }
 
 function mapWith(tokens: VttToken[]): BattleMap {
@@ -208,5 +219,117 @@ describe('saved map normalization', () => {
 		const withBg = normalizeBattleMap({ ...map, background: 'data:image/webp;base64,AAAA' });
 		expect(withBg?.background).toBe('data:image/webp;base64,AAAA');
 		expect(normalizeBattleMap({ ...map, background: 'https://example.com/map.png' })?.background).toBeNull();
+	});
+
+	it('opens old 8 by 8 maps and fills the new defaults', () => {
+		const legacy = {
+			id: 'old-map',
+			name: 'Live map',
+			campaignId: null,
+			tokens: [{ id: 'hero', name: 'Hero', source: 'manual', refId: null, x: 2, y: 3 }],
+			fog: ['0,0', '7,7'],
+			background: 'data:image/png;base64,AAAA',
+			createdAt: '2026-01-01T00:00:00.000Z',
+			updatedAt: '2026-01-01T00:00:00.000Z'
+		};
+		const normalized = normalizeBattleMap(legacy);
+		expect(normalized).toMatchObject({
+			width: 8,
+			height: 8,
+			gridVisible: true,
+			bgSquareSize: 0,
+			bgOffsetX: 0,
+			bgOffsetY: 0,
+			drawings: []
+		});
+		expect(normalized?.tokens[0]).toMatchObject({ x: 2, y: 3, size: 'medium', image: null });
+		expect(normalized?.fog).toEqual(['0,0', '7,7']);
+		expect(normalized?.background).toBe('data:image/png;base64,AAAA');
+	});
+});
+
+describe('token size and footprints', () => {
+	it('lets large tokens occupy their footprint and blocks overlaps', () => {
+		expect(tokenFootprint('tiny')).toBe(1);
+		expect(tokenFootprint('large')).toBe(2);
+		expect(tokenFootprint('gargantuan')).toBe(4);
+		let map = createBattleMap('Hall', null, 12, 10);
+		map = { ...map, tokens: [token('ogre', 1, 1, 'large'), token('scout', 4, 4)] };
+		expect(moveToken(map, 'scout', 2, 2)).toBe(map);
+		expect(moveToken(map, 'scout', 3, 1).tokens.find((item) => item.id === 'scout')).toMatchObject({
+			x: 3,
+			y: 1
+		});
+		expect(moveToken(map, 'ogre', 11, 1)).toBe(map);
+		expect(setTokenSize(map, 'scout', 'huge').tokens.find((item) => item.id === 'scout')?.size).toBe('huge');
+		expect(setTokenSize(map, 'ogre', 'gargantuan')).toBe(map);
+	});
+});
+
+describe('map resize', () => {
+	it('grows a map without moving tokens and reports shrink losses', () => {
+		let map = createBattleMap('Yard');
+		map = { ...map, tokens: [token('hero', 7, 7)] };
+		map = setFog(map, 7, 0, true);
+		const grown = resizeMap(map, 20, 16);
+		expect(grown.width).toBe(20);
+		expect(grown.tokens[0]).toMatchObject({ x: 7, y: 7 });
+		const loss = resizeLoss(grown, 6, 6);
+		expect(loss.tokens.map((item) => item.id)).toEqual(['hero']);
+		expect(loss.fog).toEqual(['7,0']);
+		const shrunk = resizeMap(grown, 6, 6);
+		expect(shrunk.tokens).toEqual([]);
+		expect(shrunk.fog).toEqual([]);
+		expect(resizeMap(map, 3, 8).width).toBe(4);
+		expect(resizeMap(map, 80, 8).width).toBe(60);
+	});
+});
+
+describe('drawing tools and brush fog', () => {
+	it('saves ruler, shapes and freehand marks, and covers them with undo data', () => {
+		let map = createBattleMap('Tools', null, 16, 12);
+		expect(rulerFeet(0, 0, 3, 4)).toBe(25);
+		map = addDrawing(map, {
+			id: 'r1',
+			kind: 'ruler',
+			color: '#d9a648',
+			hidden: false,
+			x1: 0,
+			y1: 0,
+			x2: 3,
+			y2: 4
+		});
+		map = addDrawing(map, {
+			id: 'box',
+			kind: 'rect',
+			color: '#c8524a',
+			hidden: true,
+			x: 1,
+			y: 1,
+			w: 2,
+			h: 2
+		});
+		map = addDrawing(map, {
+			id: 'ink',
+			kind: 'freehand',
+			color: '#f1ead9',
+			hidden: false,
+			width: 0.12,
+			points: [
+				{ x: 0.2, y: 0.2 },
+				{ x: 1.4, y: 1.1 }
+			]
+		});
+		expect(map.drawings).toHaveLength(3);
+		expect(visibleDrawings(map, true).map((drawing) => drawing.id)).toEqual(['r1', 'ink']);
+		map = eraseDrawingsAt(map, 2.8, 2.8);
+		expect(map.drawings.some((drawing) => drawing.id === 'box')).toBe(false);
+		map = paintFog(map, [{ x: 1, y: 1 }, { x: 2, y: 1 }], true);
+		map = fogRectangle(map, 4, 4, 5, 5, true);
+		expect(map.fog).toEqual(expect.arrayContaining(['1,1', '2,1', '4,4', '5,5']));
+		const roundTrip = normalizeBattleMap(map);
+		expect(roundTrip?.drawings).toHaveLength(2);
+		expect(roundTrip?.fog.length).toBe(6);
+		expect(moveTokenAgain(map, 'missing', 0, 0)).toBe(map);
 	});
 });

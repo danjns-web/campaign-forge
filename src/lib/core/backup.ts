@@ -14,8 +14,13 @@ import { isCustomKind, type CustomEntry } from '#lib/core/custom.ts';
 import type { RollMode, RollResult } from '#lib/core/dice.ts';
 import {
 	MAX_MAP_BACKGROUND_CHARS,
+	MAX_MAP_SIZE,
+	MAX_TOKEN_IMAGE_CHARS,
+	MIN_MAP_SIZE,
 	isSrdCondition,
+	isTokenSize,
 	normalizeBattleMap,
+	normalizeDrawing,
 	type BattleMap
 } from '#lib/core/vtt.ts';
 
@@ -403,7 +408,29 @@ function parseMap(value: unknown, label: string): BattleMap {
 					fail(tokenLabel, 'has an unknown condition.');
 				}
 			}
+			if (token.size !== undefined && !isTokenSize(token.size)) {
+				fail(tokenLabel, 'has an unknown size.');
+			}
+			if (token.image !== undefined && token.image !== null) {
+				if (
+					typeof token.image !== 'string' ||
+					!token.image.startsWith('data:image/') ||
+					token.image.length > MAX_TOKEN_IMAGE_CHARS
+				) {
+					fail(tokenLabel, 'has an invalid image.');
+				}
+			}
 		});
+	}
+	if (raw.width !== undefined) checkWhole(raw.width, label, 'width', MIN_MAP_SIZE, MAX_MAP_SIZE);
+	if (raw.height !== undefined) checkWhole(raw.height, label, 'height', MIN_MAP_SIZE, MAX_MAP_SIZE);
+	if (raw.drawings !== undefined) {
+		requireArray(raw.drawings, label, 'drawings').forEach((item, index) => {
+			if (!normalizeDrawing(item)) fail(`${label} drawing ${index + 1}`, 'is malformed.');
+		});
+	}
+	if (raw.gridVisible !== undefined && typeof raw.gridVisible !== 'boolean') {
+		fail(label, 'has an invalid "gridVisible".');
 	}
 	if (raw.background !== undefined && raw.background !== null) {
 		if (

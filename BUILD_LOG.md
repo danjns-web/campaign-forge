@@ -2,6 +2,14 @@
 
 Running log of what was built, tried and decided. Newest first.
 
+## 2026-12-28 — larger maps, live rooms and a disabled video draft
+
+- Added larger map controls, pan/zoom and token/image editing while retaining old saved maps.
+- Added live DM/player rooms with approval, token ownership, pointers and fog-safe views. The separate `campaign-forge-rooms` Worker is deployed at `https://campaign-forge-rooms.danjns.workers.dev`; its health check passes.
+- Hardened room privacy so hidden token IDs are omitted from player assignments. Call polling now sends member credentials in POST bodies, and an unconfigured call does not prompt for camera access first.
+- Video is a draft only: Realtime credentials, bindings and any required payment approval are still pending. The app and room UI say so explicitly.
+- Validation: 221/221 unit tests, svelte-check clean, production build and 9/9 Playwright tests. Live desktop and 390 px mobile checks passed for the main app, Rooms and sync health. A two-device live-room trial and real iPad camera test are still unchecked.
+
 ## 2026-12-28 — playable sheet, SRD-only data, MIT licence, CI repair
 
 - Fixed maximum HP (Constitution at every level) and Passive Perception.

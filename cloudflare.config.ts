@@ -7,6 +7,8 @@ import { bindings, defineConfig } from 'cf/config';
 // Secrets (set with `cf secret put`, never committed):
 //   INVITE_CODE - the group's sync invite code. Sync endpoints fail closed
 //                 when it is not set.
+//   Realtime is not enabled: REALTIME_APP_ID / REALTIME_APP_SECRET are not
+//   bound or configured yet. Add secret bindings before enabling calls.
 
 export default defineConfig({
 	accountId: 'fdfa93d15d26ca64d0898ef7df87b3cf',

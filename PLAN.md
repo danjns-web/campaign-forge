@@ -207,7 +207,12 @@ Still dormant / later:
 - **CI**: Playwright now runs against the Cloudflare build. The old static
   packaging scripts are gone.
 
-## v7 proposal: live battle table with video (planned 2026-12-28, not started)
+## v7: live battle table with video (map and rooms deployed 2026-12-28)
+
+Status: larger map controls and live DM/player rooms are implemented and deployed.
+The video code is a draft only; Cloudflare Realtime credentials, bindings and any
+required payment approval are still pending. The two-device live-room trial and a
+real iPad camera test remain to be done.
 
 Goal: one link for the whole session: map, tokens, sheets, dice and faces, with no
 separate Owlbear Rodeo, Teams, Zoom or Discord.

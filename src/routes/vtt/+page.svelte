@@ -15,39 +15,66 @@
 		updateMap
 	} from '#lib/stores/vtt.svelte.ts';
 	import {
-		MAX_MAP_BACKGROUND_CHARS,
+		DRAWING_COLOURS,
+		MAX_MAP_SIZE,
+		MIN_MAP_SIZE,
 		SRD_CONDITIONS,
+		TOKEN_SIZES,
+		addDrawing,
 		addToken,
 		emptyMapHistory,
+		eraseDrawingsAt,
+		fogRectangle,
 		isFogged,
 		moveToken,
+		paintFog,
 		recordMapChange,
 		redoMap,
 		removeToken,
+		resizeLoss,
+		resizeMap,
 		revealAll,
+		setBackgroundAlign,
+		setDrawingHidden,
 		setFog,
+		setGridVisible,
+		setMapBackground,
 		setTokenConditions,
 		setTokenHp,
+		setTokenImage,
+		setTokenSize,
 		toggleFog,
 		toggleTokenCondition,
+		tokenAt,
 		undoMap,
 		type BattleMap,
+		type Cell,
+		type MapDrawing,
 		type MapHistory,
 		type SrdCondition,
-		type TokenDraft
+		type TokenDraft,
+		type TokenSize
 	} from '#lib/core/vtt.ts';
-	import BattleMapView from '#lib/components/BattleMapView.svelte';
+	import BattleMapView, { type MapTool } from '#lib/components/BattleMapView.svelte';
+	import {
+		imageFileError,
+		prepareMapBackground,
+		prepareTokenImage,
+		readImageSize
+	} from '#lib/components/vtt/image.ts';
 	import Icon from '#lib/components/Icon.svelte';
-
-	const MAX_BACKGROUND_EDGE = 1200;
-	const ALLOWED_BACKGROUND_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
 	let selectedMapId = $state<string | null>(null);
 	let campaignId = $state<string | null>(null);
 	let newMapName = $state('');
-	let tool = $state<'move' | 'fog' | 'reveal'>('move');
+	let newMapWidth = $state(8);
+	let newMapHeight = $state(8);
+	let tool = $state<MapTool>('move');
 	let playerView = $state(false);
 	let selectedTokenId = $state<string | null>(null);
+	let selectedDrawingId = $state<string | null>(null);
+	let drawingColour = $state<string>(DRAWING_COLOURS[0]);
+	let hideNewDrawings = $state(false);
 	let status = $state('');
 	let monsters = $state<GenericEntry[]>([]);
 	let monsterQuery = $state('');
@@ -55,7 +82,6 @@
 	let manualName = $state('');
 	let loadError = $state('');
 
-	// In-memory undo/redo snapshots per map. Reloading starts a fresh stack.
 	let historyByMap = $state<Record<string, MapHistory>>({});
 	let hpCurrent = $state<string | number | null>('');
 	let hpMax = $state<string | number | null>('');
@@ -63,6 +89,15 @@
 	let backgroundError = $state('');
 	let backgroundBusy = $state(false);
 	let backgroundInput = $state<HTMLInputElement | undefined>(undefined);
+	let tokenImageError = $state('');
+	let tokenImageBusy = $state(false);
+	let tokenImageInput = $state<HTMLInputElement | undefined>(undefined);
+	let resizeWidth = $state(8);
+	let resizeHeight = $state(8);
+	let alignSquare = $state(0);
+	let alignX = $state(0);
+	let alignY = $state(0);
+	let alignKey = '';
 
 	const campaign = $derived(campaignId ? (getCampaign(campaignId) ?? null) : null);
 	const campaignMissing = $derived(!!campaignId && !campaign);
@@ -74,6 +109,9 @@
 	const selectedMap = $derived(maps.find((map) => map.id === selectedMapId) ?? maps[0] ?? null);
 	const selectedToken = $derived(
 		selectedMap?.tokens.find((token) => token.id === selectedTokenId) ?? null
+	);
+	const selectedDrawing = $derived(
+		selectedMap?.drawings.find((drawing) => drawing.id === selectedDrawingId) ?? null
 	);
 	const selectedHistory = $derived(
 		selectedMap ? (historyByMap[selectedMap.id] ?? emptyMapHistory()) : emptyMapHistory()
@@ -90,7 +128,6 @@
 		searchItems(monsters, monsterQuery, { name: (monster) => monster.name, limit: 12 })
 	);
 
-	// Keep the map picker valid when the campaign filter or saved maps change.
 	$effect(() => {
 		campaignId = page.url.searchParams.get('campaign');
 	});
@@ -103,8 +140,14 @@
 		if (selectedMap && selectedTokenId && !selectedMap.tokens.some((t) => t.id === selectedTokenId)) {
 			selectedTokenId = null;
 		}
+		if (
+			selectedMap &&
+			selectedDrawingId &&
+			!selectedMap.drawings.some((drawing) => drawing.id === selectedDrawingId)
+		) {
+			selectedDrawingId = null;
+		}
 	});
-	// Load the HP inputs when the selected token or its saved HP changes.
 	$effect(() => {
 		const token = selectedToken;
 		const key = token ? `${token.id}:${token.hp?.current ?? ''}:${token.hp?.max ?? ''}` : '';
@@ -112,6 +155,18 @@
 		hpTokenKey = key;
 		hpCurrent = token?.hp ? String(token.hp.current) : '';
 		hpMax = token?.hp ? String(token.hp.max) : '';
+	});
+	$effect(() => {
+		const map = selectedMap;
+		if (!map) return;
+		resizeWidth = map.width;
+		resizeHeight = map.height;
+		const key = `${map.id}:${map.bgSquareSize}:${map.bgOffsetX}:${map.bgOffsetY}:${map.background ?? ''}`;
+		if (key === alignKey) return;
+		alignKey = key;
+		alignSquare = map.bgSquareSize;
+		alignX = map.bgOffsetX;
+		alignY = map.bgOffsetY;
 	});
 
 	onMount(() => {
@@ -128,7 +183,6 @@
 		return historyByMap[id] ?? emptyMapHistory();
 	}
 
-	/** Apply one map edit and record the previous map for undo. */
 	function applyMapChange(fn: (map: BattleMap) => BattleMap): BattleMap | undefined {
 		const map = selectedMap;
 		if (!map) return undefined;
@@ -142,19 +196,29 @@
 		return next;
 	}
 
+	function parseSize(value: string | number | null, fallback: number): number {
+		const parsed = typeof value === 'number' ? value : Number(value);
+		if (!Number.isFinite(parsed)) return fallback;
+		return Math.max(MIN_MAP_SIZE, Math.min(MAX_MAP_SIZE, Math.round(parsed)));
+	}
+
 	function createNewMap() {
 		if (campaignMissing) return;
-		const map = createMap(newMapName || 'Battle map', campaignId);
+		const width = parseSize(newMapWidth, 8);
+		const height = parseSize(newMapHeight, 8);
+		const map = createMap(newMapName || 'Battle map', campaignId, width, height);
 		newMapName = '';
 		selectedMapId = map.id;
 		selectedTokenId = null;
+		selectedDrawingId = null;
 		backgroundError = '';
-		status = `Created ${map.name}.`;
+		status = `Created ${map.name}, ${map.width} by ${map.height} squares.`;
 	}
 
 	function selectMap(id: string) {
 		selectedMapId = id;
 		selectedTokenId = null;
+		selectedDrawingId = null;
 		backgroundError = '';
 		status = '';
 	}
@@ -170,7 +234,7 @@
 		status = 'Battle map deleted.';
 	}
 
-	function setTool(next: 'move' | 'fog' | 'reveal') {
+	function setTool(next: MapTool) {
 		if (playerView) return;
 		tool = next;
 		status = '';
@@ -179,7 +243,7 @@
 	function togglePlayerView() {
 		playerView = !playerView;
 		status = playerView
-			? 'Player view hides fogged squares and tokens on them.'
+			? 'Player view hides fogged squares, tokens on them, and drawings marked hidden.'
 			: 'DM view: editing is available again.';
 	}
 
@@ -247,10 +311,11 @@
 			return;
 		}
 
-		const clicked = map.tokens.find((token) => token.x === x && token.y === y);
+		const clicked = tokenAt(map, x, y);
 		if (clicked) {
 			selectedTokenId = clicked.id;
-			status = `Selected ${clicked.name}. Click an empty square to move it.`;
+			selectedDrawingId = null;
+			status = `Selected ${clicked.name}. Drag it, or click an empty square to move it.`;
 			return;
 		}
 		if (!selectedToken) {
@@ -259,9 +324,51 @@
 		}
 		const next = applyMapChange((current) => moveToken(current, selectedToken.id, x, y));
 		const moved = next?.tokens.find((token) => token.id === selectedToken.id);
-		status = moved?.x === x && moved.y === y
-			? `Moved ${moved.name} to square ${x + 1}, ${y + 1}.`
-			: 'That square is occupied, or the token is no longer on this map.';
+		status =
+			moved?.x === x && moved.y === y
+				? `Moved ${moved.name} to square ${x + 1}, ${y + 1}.`
+				: 'That square is occupied, or the token does not fit there.';
+	}
+
+	function dropToken(id: string, x: number, y: number) {
+		const token = selectedMap?.tokens.find((entry) => entry.id === id);
+		if (!token) return;
+		selectedTokenId = id;
+		const next = applyMapChange((current) => moveToken(current, id, x, y));
+		const moved = next?.tokens.find((entry) => entry.id === id);
+		status =
+			moved && (moved.x !== token.x || moved.y !== token.y)
+				? `Moved ${moved.name} to square ${moved.x + 1}, ${moved.y + 1}.`
+				: 'That move is blocked by the map edge or another token.';
+	}
+
+	function paintFogCells(cells: Cell[], hidden: boolean) {
+		applyMapChange((current) => paintFog(current, cells, hidden));
+		status = hidden ? `Fogged ${cells.length} squares.` : `Revealed ${cells.length} squares.`;
+	}
+
+	function paintFogRect(x0: number, y0: number, x1: number, y1: number, hidden: boolean) {
+		applyMapChange((current) => fogRectangle(current, x0, y0, x1, y1, hidden));
+		status = hidden ? 'Fogged a rectangle of squares.' : 'Revealed a rectangle of squares.';
+	}
+
+	function addMapDrawing(drawing: MapDrawing) {
+		const next = applyMapChange((current) => addDrawing(current, drawing));
+		if (!next || next.drawings.length === (selectedMap?.drawings.length ?? 0)) {
+			status = 'Could not add that drawing. The map may already hold the limit.';
+			return;
+		}
+		selectedDrawingId = drawing.id;
+		status =
+			drawing.kind === 'ruler'
+				? 'Saved the ruler measurement.'
+				: 'Added a drawing. Use Undo to remove it.';
+	}
+
+	function eraseAt(x: number, y: number) {
+		const before = selectedMap?.drawings.length ?? 0;
+		const next = applyMapChange((current) => eraseDrawingsAt(current, x, y));
+		if (next && next.drawings.length < before) status = 'Erased a drawing.';
 	}
 
 	function addDraft(draft: TokenDraft) {
@@ -308,6 +415,7 @@
 
 	function selectToken(id: string, name: string) {
 		selectedTokenId = id;
+		selectedDrawingId = null;
 		if (!playerView) tool = 'move';
 		status = `Selected ${name}.`;
 	}
@@ -328,9 +436,10 @@
 		selectedTokenId = id;
 		const next = applyMapChange((current) => moveToken(current, token.id, token.x + dx, token.y + dy));
 		const moved = next?.tokens.find((entry) => entry.id === token.id);
-		status = moved && (moved.x !== token.x || moved.y !== token.y)
-			? `Moved ${moved.name} to square ${moved.x + 1}, ${moved.y + 1}.`
-			: 'That move is blocked by the map edge or another token.';
+		status =
+			moved && (moved.x !== token.x || moved.y !== token.y)
+				? `Moved ${moved.name} to square ${moved.x + 1}, ${moved.y + 1}.`
+				: 'That move is blocked by the map edge or another token.';
 	}
 
 	function moveSelected(dx: number, dy: number) {
@@ -344,7 +453,6 @@
 		status = 'Revealed the whole map.';
 	}
 
-	// Number inputs bind as numbers (or null) in Svelte 5, so parse defensively.
 	function parseHpField(value: string | number | null): number | null {
 		if (value === null) return null;
 		if (typeof value === 'string' && value.trim() === '') return null;
@@ -394,64 +502,81 @@
 		status = `Cleared conditions on ${token.name}.`;
 	}
 
-	async function prepareBackground(file: File): Promise<string> {
-		const bitmap = await createImageBitmap(file);
-		try {
-			const scale = Math.min(1, MAX_BACKGROUND_EDGE / Math.max(bitmap.width, bitmap.height));
-			const width = Math.max(1, Math.round(bitmap.width * scale));
-			const height = Math.max(1, Math.round(bitmap.height * scale));
-			const canvas = document.createElement('canvas');
-			canvas.width = width;
-			canvas.height = height;
-			const ctx = canvas.getContext('2d');
-			if (!ctx) throw new Error('This browser could not prepare that image.');
-			ctx.drawImage(bitmap, 0, 0, width, height);
+	function changeTokenSize(size: TokenSize) {
+		const token = selectedToken;
+		if (!token) return;
+		const next = applyMapChange((map) => setTokenSize(map, token.id, size));
+		const updated = next?.tokens.find((entry) => entry.id === token.id);
+		status =
+			updated?.size === size
+				? `Set ${token.name} to ${size}.`
+				: 'That size does not fit here without overlapping another token or the map edge.';
+	}
 
-			let mime = 'image/webp';
-			let quality = 0.78;
-			let url = canvas.toDataURL(mime, quality);
-			if (!url.startsWith('data:image/webp')) {
-				mime = 'image/jpeg';
-				quality = 0.78;
-				url = canvas.toDataURL(mime, quality);
-			}
-			while (url.length > MAX_MAP_BACKGROUND_CHARS && quality > 0.32) {
-				quality = Math.round((quality - 0.08) * 100) / 100;
-				url = canvas.toDataURL(mime, quality);
-			}
-			if (url.length > MAX_MAP_BACKGROUND_CHARS) {
-				throw new Error('That image is still too large after resizing. Try a smaller or simpler image.');
-			}
-			return url;
-		} finally {
-			bitmap.close();
+	async function onTokenImageFile(files: FileList | null) {
+		const file = files?.[0];
+		const token = selectedToken;
+		if (!file || !token) return;
+		tokenImageError = '';
+		const fileError = imageFileError(file);
+		if (fileError) {
+			tokenImageError = fileError;
+			if (tokenImageInput) tokenImageInput.value = '';
+			return;
 		}
+		tokenImageBusy = true;
+		try {
+			const dataUrl = await prepareTokenImage(file);
+			applyMapChange((current) => setTokenImage(current, token.id, dataUrl));
+			if (getVttStorageError()) {
+				tokenImageError = getVttStorageError() ?? 'Could not save that image.';
+			} else {
+				status = `Set a portrait for ${token.name}. The image stays in this browser. Token images must stay under 80 KB after resizing.`;
+			}
+		} catch (error) {
+			tokenImageError = error instanceof Error ? error.message : String(error);
+		} finally {
+			tokenImageBusy = false;
+			if (tokenImageInput) tokenImageInput.value = '';
+		}
+	}
+
+	function clearTokenImage() {
+		const token = selectedToken;
+		if (!token?.image) return;
+		applyMapChange((current) => setTokenImage(current, token.id, null));
+		tokenImageError = '';
+		status = `Removed the portrait from ${token.name}.`;
 	}
 
 	async function onBackgroundFile(files: FileList | null) {
 		const file = files?.[0];
 		if (!file) return;
 		backgroundError = '';
-		if (!ALLOWED_BACKGROUND_TYPES.has(file.type)) {
-			backgroundError = 'Choose a PNG, JPEG or WebP image.';
-			if (backgroundInput) backgroundInput.value = '';
-			return;
-		}
-		if (file.size > 12 * 1024 * 1024) {
-			backgroundError = 'That image is over 12 MB. Choose a smaller file.';
+		const fileError = imageFileError(file);
+		if (fileError) {
+			backgroundError = fileError;
 			if (backgroundInput) backgroundInput.value = '';
 			return;
 		}
 		backgroundBusy = true;
 		try {
-			const dataUrl = await prepareBackground(file);
+			const dataUrl = await prepareMapBackground(file);
+			const size = await readImageSize(dataUrl);
 			const map = selectedMap;
 			if (!map) return;
-			applyMapChange((current) => ({ ...current, background: dataUrl }));
+			applyMapChange((current) => {
+				const withBg = setMapBackground(current, dataUrl);
+				return setBackgroundAlign(withBg, {
+					bgSquareSize: size.width / current.width,
+					bgOffsetX: 0,
+					bgOffsetY: 0
+				});
+			});
 			if (getVttStorageError()) {
 				backgroundError = getVttStorageError() ?? 'Could not save that image.';
 			} else {
-				status = 'Map background set. The image is stored only in this browser.';
+				status = 'Map image set. Adjust square size and offset if the printed grid does not line up.';
 			}
 		} catch (error) {
 			backgroundError = error instanceof Error ? error.message : String(error);
@@ -464,9 +589,71 @@
 	function removeBackground() {
 		const map = selectedMap;
 		if (!map?.background) return;
-		applyMapChange((current) => ({ ...current, background: null }));
+		applyMapChange((current) => setMapBackground(current, null));
 		backgroundError = '';
-		status = 'Map background removed.';
+		status = 'Map image removed.';
+	}
+
+	function applyAlign() {
+		applyMapChange((current) =>
+			setBackgroundAlign(current, {
+				bgSquareSize: Number(alignSquare) || 0,
+				bgOffsetX: Number(alignX) || 0,
+				bgOffsetY: Number(alignY) || 0
+			})
+		);
+		status = 'Updated the map image alignment.';
+	}
+
+	function toggleGrid() {
+		const map = selectedMap;
+		if (!map || playerView) return;
+		applyMapChange((current) => setGridVisible(current, !current.gridVisible));
+		status = map.gridVisible ? 'Hid the grid.' : 'Showed the grid.';
+	}
+
+	function applyResize() {
+		const map = selectedMap;
+		if (!map || playerView) return;
+		const width = parseSize(resizeWidth, map.width);
+		const height = parseSize(resizeHeight, map.height);
+		if (width === map.width && height === map.height) {
+			status = 'The map is already that size.';
+			return;
+		}
+		const loss = resizeLoss(map, width, height);
+		if (loss.tokens.length || loss.fog.length || loss.drawings.length) {
+			const parts: string[] = [];
+			if (loss.tokens.length) {
+				parts.push(
+					`${loss.tokens.length} token${loss.tokens.length === 1 ? '' : 's'} (${loss.tokens.map((token) => token.name).join(', ')})`
+				);
+			}
+			if (loss.fog.length) {
+				parts.push(`${loss.fog.length} fogged square${loss.fog.length === 1 ? '' : 's'}`);
+			}
+			if (loss.drawings.length) {
+				parts.push(`${loss.drawings.length} drawing${loss.drawings.length === 1 ? '' : 's'}`);
+			}
+			const ok = confirm(
+				`Shrinking this map to ${width} by ${height} will remove ${parts.join(', ')} that fall outside the new edge. Continue?`
+			);
+			if (!ok) {
+				resizeWidth = map.width;
+				resizeHeight = map.height;
+				status = 'Map size left unchanged.';
+				return;
+			}
+		}
+		applyMapChange((current) => resizeMap(current, width, height));
+		status = `Map size is now ${width} by ${height} squares.`;
+	}
+
+	function toggleSelectedDrawingHidden() {
+		const drawing = selectedDrawing;
+		if (!drawing) return;
+		applyMapChange((current) => setDrawingHidden(current, drawing.id, !drawing.hidden));
+		status = drawing.hidden ? 'Players can see that drawing again.' : 'Hid that drawing from players.';
 	}
 </script>
 
@@ -476,10 +663,10 @@
 	<title>{selectedMap?.name ?? 'Battle table'} - Campaign Forge</title>
 </svelte:head>
 
-<div class="page-head">
+<div class="page-head vtt-head">
 	<div>
 		<h1>Battle table</h1>
-		<p class="sub">An original 8×8 grid for maps, tokens and fog. Saved on this device.</p>
+		<p class="sub">A grid map for tokens, fog and drawings. Saved on this device.</p>
 	</div>
 	{#if campaign}
 		<a class="btn btn-sm btn-ghost" href="/campaigns/{campaign.id}">
@@ -496,7 +683,7 @@
 {:else}
 	<div class="card map-picker">
 		<div class="sect">Battle maps</div>
-		<div class="row">
+		<div class="create-grid">
 			<input
 				class="input"
 				type="text"
@@ -504,10 +691,33 @@
 				aria-label="New battle map name"
 				bind:value={newMapName}
 			/>
+			<label>
+				Width
+				<input
+					class="input"
+					type="number"
+					min={MIN_MAP_SIZE}
+					max={MAX_MAP_SIZE}
+					aria-label="New map width in squares"
+					bind:value={newMapWidth}
+				/>
+			</label>
+			<label>
+				Height
+				<input
+					class="input"
+					type="number"
+					min={MIN_MAP_SIZE}
+					max={MAX_MAP_SIZE}
+					aria-label="New map height in squares"
+					bind:value={newMapHeight}
+				/>
+			</label>
 			<button class="btn btn-primary" onclick={createNewMap} disabled={campaignMissing}>
 				<Icon name="plus" size={16} /> Create map
 			</button>
 		</div>
+		<p class="muted small">Maps can be 4 to 60 squares on each side. Older 8 by 8 maps still open as they were.</p>
 		{#if maps.length > 0}
 			<div class="map-list">
 				{#each maps as map (map.id)}
@@ -519,7 +729,9 @@
 							onclick={() => selectMap(map.id)}
 						>{map.name}</button
 						>
-						<span class="muted small num">{map.tokens.length} tokens · {map.fog.length} fogged</span>
+						<span class="muted small num"
+							>{map.width} by {map.height} · {map.tokens.length} tokens · {map.fog.length} fogged</span
+						>
 					</div>
 				{/each}
 			</div>
@@ -534,7 +746,9 @@
 				<div class="row map-title">
 					<div>
 						<h2>{selectedMap.name}</h2>
-						<p class="muted small">{selectedMap.tokens.length} tokens · {selectedMap.fog.length} fogged squares</p>
+						<p class="muted small">
+							{selectedMap.width} by {selectedMap.height} squares · {selectedMap.tokens.length} tokens · {selectedMap.fog.length} fogged squares
+						</p>
 					</div>
 					<button
 						class="btn btn-sm btn-danger"
@@ -545,25 +759,18 @@
 					</button>
 				</div>
 
-				<div class="seg tool-seg" role="group" aria-label="Map tools">
-					<button
-						class:on={tool === 'move'}
-						aria-pressed={tool === 'move'}
-						disabled={playerView}
-						onclick={() => setTool('move')}>Move token</button
-					>
-					<button
-						class:on={tool === 'fog'}
-						aria-pressed={tool === 'fog'}
-						disabled={playerView}
-						onclick={() => setTool('fog')}>Fog</button
-					>
-					<button
-						class:on={tool === 'reveal'}
-						aria-pressed={tool === 'reveal'}
-						disabled={playerView}
-						onclick={() => setTool('reveal')}>Reveal</button
-					>
+				<div class="tool-wrap" role="group" aria-label="Map tools">
+					<button class="btn btn-sm" class:on={tool === 'move'} aria-pressed={tool === 'move'} disabled={playerView} onclick={() => setTool('move')}>Move token</button>
+					<button class="btn btn-sm" class:on={tool === 'fog'} aria-pressed={tool === 'fog'} disabled={playerView} onclick={() => setTool('fog')}>Fog</button>
+					<button class="btn btn-sm" class:on={tool === 'fogBrush'} aria-pressed={tool === 'fogBrush'} disabled={playerView} onclick={() => setTool('fogBrush')}>Fog brush</button>
+					<button class="btn btn-sm" class:on={tool === 'fogRect'} aria-pressed={tool === 'fogRect'} disabled={playerView} onclick={() => setTool('fogRect')}>Fog rectangle</button>
+					<button class="btn btn-sm" class:on={tool === 'reveal'} aria-pressed={tool === 'reveal'} disabled={playerView} onclick={() => setTool('reveal')}>Reveal</button>
+					<button class="btn btn-sm" class:on={tool === 'ruler'} aria-pressed={tool === 'ruler'} disabled={playerView} onclick={() => setTool('ruler')}>Ruler</button>
+					<button class="btn btn-sm" class:on={tool === 'draw'} aria-pressed={tool === 'draw'} disabled={playerView} onclick={() => setTool('draw')}>Draw</button>
+					<button class="btn btn-sm" class:on={tool === 'rect'} aria-pressed={tool === 'rect'} disabled={playerView} onclick={() => setTool('rect')}>Rectangle</button>
+					<button class="btn btn-sm" class:on={tool === 'circle'} aria-pressed={tool === 'circle'} disabled={playerView} onclick={() => setTool('circle')}>Circle</button>
+					<button class="btn btn-sm" class:on={tool === 'text'} aria-pressed={tool === 'text'} disabled={playerView} onclick={() => setTool('text')}>Text</button>
+					<button class="btn btn-sm" class:on={tool === 'erase'} aria-pressed={tool === 'erase'} disabled={playerView} onclick={() => setTool('erase')}>Eraser</button>
 				</div>
 				<div class="row view-row">
 					<button
@@ -574,61 +781,38 @@
 					>{playerView ? 'DM view' : 'Player view'}</button
 					>
 					<button class="btn btn-sm" disabled={playerView} onclick={revealAllMap}>Reveal all fog</button>
-					<button class="btn btn-sm" disabled={playerView || !canUndo} onclick={undoLastChange}>
-						Undo
-					</button>
-					<button class="btn btn-sm" disabled={playerView || !canRedo} onclick={redoLastChange}>
-						Redo
+					<button class="btn btn-sm" disabled={playerView || !canUndo} onclick={undoLastChange}>Undo</button>
+					<button class="btn btn-sm" disabled={playerView || !canRedo} onclick={redoLastChange}>Redo</button>
+					<button class="btn btn-sm" disabled={playerView} onclick={toggleGrid}>
+						{selectedMap.gridVisible ? 'Hide grid' : 'Show grid'}
 					</button>
 				</div>
-
-				<div class="row map-bg-row">
-					<button
-						class="btn btn-sm"
-						disabled={playerView || backgroundBusy}
-						onclick={() => backgroundInput?.click()}
-					>
-						<Icon name="upload" size={15} />
-						{backgroundBusy ? 'Preparing image…' : selectedMap.background ? 'Change background' : 'Set background'}
-					</button>
-					{#if selectedMap.background}
-						<button class="btn btn-sm btn-ghost" disabled={playerView} onclick={removeBackground}>
-							Remove background
-						</button>
-					{/if}
-					<input
-						bind:this={backgroundInput}
-						type="file"
-						accept="image/png,image/jpeg,image/webp"
-						aria-label="Choose map background image"
-						style="display:none"
-						onchange={(event) => onBackgroundFile((event.target as HTMLInputElement).files)}
-					/>
-				</div>
-				{#if backgroundError}
-					<p class="error small" role="alert">{backgroundError}</p>
-				{/if}
-				<p class="small faint bg-note">
-					Optional background images stay in this browser, resized to fit. Use art you own or
-					have permission to use.
-				</p>
 
 				<BattleMapView
 					map={selectedMap}
 					{tool}
 					{playerView}
 					selectedTokenId={selectedTokenId}
-					onCell={onCell}
+					selectedDrawingId={selectedDrawingId}
+					{drawingColour}
+					{hideNewDrawings}
+					{onCell}
 					onMoveToken={moveTokenById}
+					onDropToken={dropToken}
 					onDeleteToken={removeTokenFromMap}
+					onPaintFog={paintFogCells}
+					onFogRect={paintFogRect}
+					onAddDrawing={addMapDrawing}
+					onEraseAt={eraseAt}
+					onSelectDrawing={(id) => (selectedDrawingId = id)}
 				/>
 				<p class="small muted table-help">
 					{#if playerView}
-						Player view hides fogged squares and tokens on them. Switch to DM view to edit.
+						Player view hides fogged squares, tokens on them, and drawings marked hidden. Switch to DM view to edit.
 					{:else}
-						Choose a tool, then click a square. In Move mode, select a token and click an empty
-						square, use the arrow buttons, or focus a square and use the arrow keys. Delete or
-						Backspace removes the focused token; Ctrl/Cmd+Z undoes changes.
+						Drag the map to pan, pinch or use the wheel to zoom. Drag a token to move it, or select a token and
+						click a square. Arrow buttons and arrow keys still move the selected token. Delete or Backspace
+						removes the focused token. Ctrl or Cmd+Z undoes changes.
 					{/if}
 				</p>
 				{#if getVttStorageError()}
@@ -638,11 +822,105 @@
 					<p class="status" aria-live="polite">{status}</p>
 				{/if}
 
+				<div class="map-settings">
+					<div class="draw-opts">
+						<label>
+							Drawing colour
+							<select class="input" bind:value={drawingColour} disabled={playerView} aria-label="Drawing colour">
+								<option value="#d9a648">Gold</option>
+								<option value="#f1ead9">Parchment</option>
+								<option value="#c8524a">Crimson</option>
+								<option value="#8fb573">Moss</option>
+								<option value="#7aa2d6">Blue</option>
+							</select>
+						</label>
+						<label class="check">
+							<input type="checkbox" bind:checked={hideNewDrawings} disabled={playerView} />
+							Hide new drawings from players
+						</label>
+					</div>
+
+					<div class="resize-row">
+						<label>
+							Width
+							<input class="input" type="number" min={MIN_MAP_SIZE} max={MAX_MAP_SIZE} aria-label="Map width in squares" bind:value={resizeWidth} disabled={playerView} />
+						</label>
+						<label>
+							Height
+							<input class="input" type="number" min={MIN_MAP_SIZE} max={MAX_MAP_SIZE} aria-label="Map height in squares" bind:value={resizeHeight} disabled={playerView} />
+						</label>
+						<button class="btn btn-sm" disabled={playerView} onclick={applyResize}>Change map size</button>
+					</div>
+
+					<div class="row map-bg-row">
+						<button
+							class="btn btn-sm"
+							disabled={playerView || backgroundBusy}
+							onclick={() => backgroundInput?.click()}
+						>
+							<Icon name="upload" size={15} />
+							{backgroundBusy ? 'Preparing image…' : selectedMap.background ? 'Change map image' : 'Set map image'}
+						</button>
+						{#if selectedMap.background}
+							<button class="btn btn-sm btn-ghost" disabled={playerView} onclick={removeBackground}>
+								Remove map image
+							</button>
+						{/if}
+						<input
+							bind:this={backgroundInput}
+							type="file"
+							accept="image/png,image/jpeg,image/webp"
+							aria-label="Choose map background image"
+							style="display:none"
+							onchange={(event) => onBackgroundFile((event.target as HTMLInputElement).files)}
+						/>
+					</div>
+					{#if selectedMap.background}
+						<div class="align-row">
+							<label>
+								Square size
+								<input class="input" type="number" min="0" step="0.1" aria-label="Background square size" bind:value={alignSquare} disabled={playerView} />
+							</label>
+							<label>
+								Offset X
+								<input class="input" type="number" step="0.1" aria-label="Background offset X" bind:value={alignX} disabled={playerView} />
+							</label>
+							<label>
+								Offset Y
+								<input class="input" type="number" step="0.1" aria-label="Background offset Y" bind:value={alignY} disabled={playerView} />
+							</label>
+							<button class="btn btn-sm" disabled={playerView} onclick={applyAlign}>Align grid</button>
+						</div>
+						<p class="small faint">
+							Square size is the image pixels that make one grid square. Offset shifts the image in squares.
+						</p>
+					{/if}
+					{#if backgroundError}
+						<p class="error small" role="alert">{backgroundError}</p>
+					{/if}
+					<p class="small faint bg-note">
+						Optional map images stay in this browser, resized to fit. Use art you own or have permission to use.
+						Images must stay under 12 MB before resizing.
+					</p>
+				</div>
+
+				{#if selectedDrawing}
+					<div class="selected-token">
+						<div class="sect">Selected drawing</div>
+						<p class="muted small">{selectedDrawing.kind}{selectedDrawing.hidden ? ', hidden from players' : ''}</p>
+						<button class="btn btn-sm" disabled={playerView} onclick={toggleSelectedDrawingHidden}>
+							{selectedDrawing.hidden ? 'Show to players' : 'Hide from players'}
+						</button>
+					</div>
+				{/if}
+
 				{#if selectedToken}
 					<div class="selected-token">
 						<div class="sect">Selected token</div>
 						<strong>{selectedToken.name}</strong>
-						<p class="muted small num">Square {selectedToken.x + 1}, {selectedToken.y + 1} · {selectedToken.source}</p>
+						<p class="muted small num">
+							Square {selectedToken.x + 1}, {selectedToken.y + 1} · {selectedToken.source} · {selectedToken.size}
+						</p>
 						<div class="row move-controls">
 							<button class="btn btn-sm btn-icon" aria-label="Move {selectedToken.name} up" onclick={() => moveSelected(0, -1)}>↑</button>
 							<button class="btn btn-sm btn-icon" aria-label="Move {selectedToken.name} left" onclick={() => moveSelected(-1, 0)}>←</button>
@@ -650,27 +928,51 @@
 							<button class="btn btn-sm btn-icon" aria-label="Move {selectedToken.name} down" onclick={() => moveSelected(0, 1)}>↓</button>
 						</div>
 
+						<label>
+							Token size
+							<select
+								class="input"
+								aria-label="Size for {selectedToken.name}"
+								value={selectedToken.size}
+								disabled={playerView}
+								onchange={(event) => changeTokenSize((event.target as HTMLSelectElement).value as TokenSize)}
+							>
+								{#each TOKEN_SIZES as size (size)}
+									<option value={size}>{size}</option>
+								{/each}
+							</select>
+						</label>
+
+						<div class="row map-bg-row">
+							<button class="btn btn-sm" disabled={playerView || tokenImageBusy} onclick={() => tokenImageInput?.click()}>
+								{tokenImageBusy ? 'Preparing portrait…' : selectedToken.image ? 'Change token image' : 'Set token image'}
+							</button>
+							{#if selectedToken.image}
+								<button class="btn btn-sm btn-ghost" disabled={playerView} onclick={clearTokenImage}>Remove token image</button>
+							{/if}
+							<input
+								bind:this={tokenImageInput}
+								type="file"
+								accept="image/png,image/jpeg,image/webp"
+								aria-label="Choose token image"
+								style="display:none"
+								onchange={(event) => onTokenImageFile((event.target as HTMLInputElement).files)}
+							/>
+						</div>
+						<p class="small faint">Token images are resized in the browser. After resizing they must stay under 80 KB.</p>
+						{#if tokenImageError}
+							<p class="error small" role="alert">{tokenImageError}</p>
+						{/if}
+
 						<div class="sect token-sect">Token HP</div>
 						<div class="hp-editor">
 							<label>
 								Current
-								<input
-									class="input"
-									type="number"
-									min="0"
-									bind:value={hpCurrent}
-									aria-label="Current HP for {selectedToken.name}"
-								/>
+								<input class="input" type="number" min="0" bind:value={hpCurrent} aria-label="Current HP for {selectedToken.name}" />
 							</label>
 							<label>
 								Max
-								<input
-									class="input"
-									type="number"
-									min="1"
-									bind:value={hpMax}
-									aria-label="Max HP for {selectedToken.name}"
-								/>
+								<input class="input" type="number" min="1" bind:value={hpMax} aria-label="Max HP for {selectedToken.name}" />
 							</label>
 							<button class="btn btn-sm" onclick={applyHp}>Set HP</button>
 							{#if selectedToken.hp}
@@ -694,11 +996,7 @@
 						{/if}
 
 						<div class="token-actions">
-							<button
-								class="btn btn-sm btn-danger"
-								onclick={() => removeTokenFromMap(selectedToken.id)}
-							>Remove token</button
-							>
+							<button class="btn btn-sm btn-danger" onclick={() => removeTokenFromMap(selectedToken.id)}>Remove token</button>
 						</div>
 					</div>
 				{/if}
@@ -776,7 +1074,7 @@
 							onclick={() => selectToken(token.id, token.name)}
 						>{token.name}</button
 						>
-						<span class="muted small num">square {token.x + 1}, {token.y + 1}</span>
+						<span class="muted small num">square {token.x + 1}, {token.y + 1} · {token.size}</span>
 						{#if token.hp}
 							<span class="badge badge-gold num">HP {token.hp.current}/{token.hp.max}</span>
 						{/if}
@@ -797,6 +1095,10 @@
 {/if}
 
 <style>
+	.vtt-head {
+		margin-top: 1rem;
+		margin-bottom: 0.8rem;
+	}
 	.vtt-layout {
 		display: grid;
 		gap: 1rem;
@@ -814,6 +1116,40 @@
 		justify-content: space-between;
 		align-items: flex-start;
 		margin-bottom: 0.8rem;
+	}
+	.create-grid,
+	.resize-row,
+	.align-row,
+	.draw-opts {
+		display: grid;
+		gap: 0.55rem;
+		margin-bottom: 0.7rem;
+	}
+	.create-grid {
+		grid-template-columns: 1fr;
+	}
+	@media (min-width: 700px) {
+		.create-grid {
+			grid-template-columns: minmax(0, 1.4fr) 5.5rem 5.5rem auto;
+			align-items: end;
+		}
+		.resize-row,
+		.align-row {
+			grid-template-columns: 6.5rem 6.5rem auto;
+			align-items: end;
+		}
+		.align-row {
+			grid-template-columns: 7rem 6.5rem 6.5rem auto;
+		}
+	}
+	.create-grid label,
+	.resize-row label,
+	.align-row label,
+	.draw-opts label {
+		margin: 0;
+	}
+	.draw-opts select {
+		max-width: 14rem;
 	}
 	.map-list {
 		margin-top: 0.8rem;
@@ -842,12 +1178,18 @@
 	}
 	.map-open.on,
 	.token-select.on,
-	.view-toggle.on {
+	.view-toggle.on,
+	.tool-wrap .btn.on {
 		border-color: var(--gold-soft);
 		background: var(--gold-faint);
 		color: var(--gold);
 	}
-	.tool-seg,
+	.tool-wrap {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+		margin-bottom: 0.7rem;
+	}
 	.token-tabs {
 		margin-bottom: 0.7rem;
 	}
@@ -928,9 +1270,25 @@
 	.manual-row {
 		margin-top: 0.4rem;
 	}
-	@media (max-width: 639px) {
-		.hp-editor label {
-			flex-basis: 6.5rem;
+	.map-panel,
+	.token-panel,
+	.map-picker,
+	.token-list {
+		min-width: 0;
+		max-width: 100%;
+	}
+	.map-settings {
+		margin-top: 0.9rem;
+		border-top: 1px solid var(--line);
+		padding-top: 0.6rem;
+	}
+	@media (max-width: 699px) {
+		.create-grid {
+			grid-template-columns: 1fr 1fr;
+		}
+		.create-grid > input,
+		.create-grid > button {
+			grid-column: 1 / -1;
 		}
 	}
 </style>

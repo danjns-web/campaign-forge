@@ -27,6 +27,7 @@
 		{ href: '/characters', label: 'Characters', icon: 'shield' },
 		{ href: '/dice', label: 'Dice', icon: 'dice' },
 		{ href: '/vtt', label: 'Table', icon: 'map' },
+		{ href: '/rooms', label: 'Rooms', icon: 'star' },
 		{ href: '/campaigns', label: 'Campaigns', icon: 'banner' },
 		{ href: '/homebrew', label: 'Homebrew', icon: 'flask' }
 	];

@@ -66,8 +66,13 @@ export function clearVttStorageError(): void {
 	storageError = null;
 }
 
-export function createMap(name: string, campaignId: string | null = null): BattleMap {
-	const map = createBattleMap(name, campaignId);
+export function createMap(
+	name: string,
+	campaignId: string | null = null,
+	width?: number,
+	height?: number
+): BattleMap {
+	const map = createBattleMap(name, campaignId, width, height);
 	maps = [map, ...maps];
 	persist();
 	return map;

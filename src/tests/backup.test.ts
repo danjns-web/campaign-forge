@@ -173,6 +173,47 @@ describe('backup format', () => {
 		expect(parsed.data.battleMaps[0].tokens[0].hp).toBeNull();
 		expect(parsed.data.battleMaps[0].tokens[0].conditions).toEqual([]);
 	});
+
+	it('accepts an old 8 by 8 backup map and a new sized map with drawings', () => {
+		const data = sampleData();
+		const oldMap = clone(data.battleMaps[0]) as unknown as Record<string, unknown>;
+		delete oldMap.width;
+		delete oldMap.height;
+		delete oldMap.drawings;
+		delete oldMap.schemaVersion;
+		delete oldMap.gridVisible;
+		const oldToken = (oldMap.tokens as Record<string, unknown>[])[0];
+		delete oldToken.size;
+		delete oldToken.image;
+		const oldParsed = parseBackup(
+			JSON.stringify(fileWith({ ...data, battleMaps: [oldMap as unknown as BattleMap] }))
+		);
+		expect(oldParsed.data.battleMaps[0].width).toBe(8);
+		expect(oldParsed.data.battleMaps[0].tokens[0].size).toBe('medium');
+		expect(oldParsed.data.battleMaps[0].drawings).toEqual([]);
+
+		const sized = {
+			...createBattleMap('Long hall', 'camp-1', 30, 20),
+			id: 'map-30',
+			createdAt: T1,
+			updatedAt: T1,
+			drawings: [
+				{
+					id: 'label-1',
+					kind: 'text' as const,
+					color: '#d9a648',
+					hidden: false,
+					x: 2,
+					y: 3,
+					text: 'Gate'
+				}
+			]
+		};
+		const parsed = parseBackup(serializeBackup(fileWith({ ...data, battleMaps: [sized] })));
+		expect(parsed.data.battleMaps[0].width).toBe(30);
+		expect(parsed.data.battleMaps[0].height).toBe(20);
+		expect(parsed.data.battleMaps[0].drawings[0]).toMatchObject({ kind: 'text', text: 'Gate' });
+	});
 });
 
 describe('playable sheet fields in backups', () => {
@@ -268,6 +309,14 @@ describe('backup validation', () => {
 		const badBackground = clone(file);
 		badBackground.data.battleMaps[0].background = 'https://example.com/map.png';
 		expect(() => parseBackup(JSON.stringify(badBackground))).toThrow(/invalid background image/);
+
+		const badSize = clone(file);
+		badSize.data.battleMaps[0].width = 99;
+		expect(() => parseBackup(JSON.stringify(badSize))).toThrow(/invalid "width"/);
+
+		const badDrawing = clone(file);
+		badDrawing.data.battleMaps[0].drawings = [{ id: 'x', kind: 'text' } as never];
+		expect(() => parseBackup(JSON.stringify(badDrawing))).toThrow(/drawing 1 is malformed/);
 
 		const badScores = clone(file);
 		badScores.data.characters[0].draft.scores.str = '16' as never;
