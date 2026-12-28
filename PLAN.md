@@ -185,11 +185,18 @@ Still dormant / later:
 - Invites/roles, live sync (websockets / Durable Objects) — need that backend.
 - Per-user accounts if the group outgrows the shared invite code.
 
+## v6 (deployed 2026-12-28)
+
+- **Cloudflare Workers + D1 backend revived**: restored `src/routes/api` and `src/lib/server`, switched to `@sveltejs/adapter-cloudflare`, created D1 database `campaign-forge-db` and applied `migrations/0001_init.sql`.
+- **Cloudflare sign-in**: browser OAuth with narrowed scopes (`account:read`, `d1:write`, `workers:write`, `workers_scripts:write`); no API token used.
+- **Deployed without invite code**: `INVITE_CODE` binding removed so the Worker could deploy; sync stays off until a group invite code is set. Live URL: `https://campaign-forge.danjns.workers.dev`.
+- **Validation**: 115/115 unit tests, svelte-check 0 errors / 0 warnings, production build green; live app and `/api/health` verified (`syncConfigured: false`).
+
 ## Key decisions
 
 | Decision | Choice | Why |
 | --- | --- | --- |
-| Hosting | **OpenBot static site hosting** (`openbot.publish_site`, `spaFallback: true`) | Chosen over Cloudflare Workers. Static-only caps (20 files / 2 MB total / 1 MB per file) shaped the build: single-file JS/CSS bundle + one gzipped data file. No sign-in needed, no server to run. Sites expire after 30 days; `replace_site` keeps the URL and restarts the clock. |
+| Hosting | **Cloudflare Workers + D1** (`campaign-forge.danjns.workers.dev`) | Dan asked to revive the sync backend without an API token; browser OAuth with narrowed scopes. Sync stays off until `INVITE_CODE` is set. |
 | Data packaging | All SRD content in ONE `data-bundle.json`: fields the app never shows are stripped, JSON gzipped + base64 | 1.5 MB of raw SRD → ~380 KB on the wire; decompressed in-browser with the native `DecompressionStream` (all browsers since 2023). Keeps the site far inside the caps. |
 | SRD data | SRD **5.1** records via the Open5e API (`wotc-srd` document), raw copies in `data-src/` | WotC publishes SRD 5.2/5.2.1 as PDF only; no structured 5.2 data exists yet. 5.1 CC edition is the same irrevocable CC-BY-4.0 licence, and matches the 5e ruleset most tables play. Upgrade path: swap in 5.2 data when a structured source appears. |
 | Attribution | Verbatim SRD 5.1 statement in the app footer | Required by the SRD legal text; it also forbids any *other* attribution to WotC. |

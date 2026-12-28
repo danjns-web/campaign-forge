@@ -1,4 +1,4 @@
-import adapter from '@sveltejs/adapter-static';
+import adapter from '@sveltejs/adapter-cloudflare';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 
@@ -11,15 +11,7 @@ export default defineConfig({
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
 
-			// Static SPA for OpenBot hosting: the app is client-only (ssr = false
-			// in the root layout) and every unmatched route serves index.html.
-			adapter: adapter({ fallback: 'index.html' })
+			adapter: adapter()
 		})
-	],
-	build: {
-		// One CSS file keeps the publish step simple; scripts/make-publish.mjs
-		// bundles the JS graph into a single /app.js with esbuild (static
-		// hosting caps a site at 20 files).
-		cssCodeSplit: false
-	}
+	]
 });

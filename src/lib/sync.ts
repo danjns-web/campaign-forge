@@ -34,6 +34,16 @@ async function call(
 	return { status: res.status, body };
 }
 
+export async function healthCheck(): Promise<{ ok: boolean; syncConfigured: boolean }> {
+	try {
+		const { body } = await call('/health');
+		const b = body as { ok?: boolean; syncConfigured?: boolean };
+		return { ok: b?.ok === true, syncConfigured: b?.syncConfigured === true };
+	} catch {
+		return { ok: false, syncConfigured: false };
+	}
+}
+
 export async function pushCharacter(character: Character): Promise<SyncResult> {
 	try {
 		const { status, body } = await call('/characters', {

@@ -1,18 +1,63 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { listCharacters, removeCharacter } from '#lib/stores/characters.svelte.ts';
+	import { listCharacters, removeCharacter, mergeCharacters } from '#lib/stores/characters.svelte.ts';
 	import { computeCharacter, type Character } from '#lib/core/character.ts';
+	import { getInviteCode, replaceInviteCode, initSettings } from '#lib/stores/settings.svelte.ts';
+	import { healthCheck, pullCharacters, pushCharacter } from '#lib/sync.ts';
 	import Icon from '#lib/components/Icon.svelte';
 
 	let characters = $state<Character[]>([]);
+	let inviteInput = $state('');
+	let syncStatus = $state<'idle' | 'working' | 'done' | 'error'>('idle');
+	let syncMessage = $state('');
+	let serverConfigured = $state<boolean | null>(null);
 
 	onMount(() => {
+		initSettings();
 		refresh();
+		inviteInput = getInviteCode();
+		healthCheck().then((h) => (serverConfigured = h.syncConfigured));
 	});
 
 	function refresh() {
 		characters = [...listCharacters()];
+	}
+
+	async function syncNow() {
+		if (!inviteInput.trim()) {
+			syncStatus = 'error';
+			syncMessage = 'Enter your group invite code first.';
+			return;
+		}
+		try {
+			replaceInviteCode(inviteInput);
+		} catch (e) {
+			syncStatus = 'error';
+			syncMessage = e instanceof Error ? e.message : String(e);
+			return;
+		}
+		syncStatus = 'working';
+		syncMessage = '';
+
+		const pulled = await pullCharacters();
+		if (!pulled.ok) {
+			syncStatus = 'error';
+			syncMessage = pulled.error ?? 'sync failed';
+			return;
+		}
+		mergeCharacters(pulled.characters ?? []);
+
+		let pushed = 0;
+		let pushError = '';
+		for (const c of listCharacters()) {
+			const r = await pushCharacter(c);
+			if (r.ok) pushed++;
+			else pushError = r.error ?? 'push failed';
+		}
+		syncStatus = 'done';
+		syncMessage = `Pulled ${pulled.characters?.length ?? 0}, pushed ${pushed}${pushError ? ` (${pushError})` : ''}.`;
+		refresh();
 	}
 
 	function onDelete(c: Character) {
@@ -34,7 +79,7 @@
 <div class="page-head">
 	<div>
 		<h1>Characters</h1>
-		<p class="sub">Saved on this device.</p>
+		<p class="sub">Saved locally and synced when configured.</p>
 	</div>
 	<button class="btn btn-primary" onclick={() => goto('/characters/new')}>
 		<Icon name="plus" size={18} /> New character
@@ -90,9 +135,24 @@
 	</div>
 {/if}
 
-{#if characters.length > 0}
-	<p class="small faint">Characters stay on this device only. Cross-device sync is dormant until a backend is chosen.</p>
-{/if}
+<div class="card">
+	<div class="sect">Group sync</div>
+	{#if serverConfigured === null}
+		<p class="small muted">Checking server…</p>
+	{:else if !serverConfigured}
+		<p class="small muted">This deployment has no sync server configured. Characters stay on this device only.</p>
+	{:else}
+		<p class="small muted">Enter the invite code your group was given. Sync pulls the group's characters, then pushes yours up.</p>
+		<div class="row">
+			<input class="input" type="password" placeholder="Invite code" bind:value={inviteInput} style="max-width: 16rem" />
+			<button class="btn btn-primary" disabled={syncStatus === 'working'} onclick={syncNow}>
+				{syncStatus === 'working' ? 'Syncing…' : 'Sync now'}
+			</button>
+		</div>
+		{#if syncStatus === 'done'}<p class="small ok">{syncMessage}</p>{/if}
+		{#if syncStatus === 'error'}<p class="small error">{syncMessage}</p>{/if}
+	{/if}
+</div>
 
 <style>
 	.char-name {
