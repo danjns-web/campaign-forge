@@ -17,7 +17,8 @@ export default defineConfig({
 			DB: bindings.d1({
 				name: 'campaign-forge-db',
 				id: '5f8430c2-fc77-4694-adb4-a9507e8a90a3'
-			})
+			}),
+			INVITE_CODE: bindings.secret()
 		}
 	}
 });

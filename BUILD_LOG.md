@@ -6,8 +6,8 @@ Running log of what was built, tried and decided. Newest first.
 
 - Restored the dormant API routes and server library, switched to the Cloudflare adapter, created D1 database `campaign-forge-db` and applied the initial schema.
 - Cloudflare browser sign-in succeeded with narrowed scopes; no API token used.
-- Deployed `campaign-forge` at `https://campaign-forge.danjns.workers.dev`. The `INVITE_CODE` binding was removed so the Worker could deploy; sync stays off until a group invite code is set.
-- Live checks: home and characters pages load; `/api/health` returns `{"ok":true,"syncConfigured":false}`; Group sync card says no sync server is configured.
+- Deployed `campaign-forge` at `https://campaign-forge.danjns.workers.dev`. The invite code was saved securely and set on Cloudflare; sync is enabled.
+- Live checks: home and characters pages load; `/api/health` returns `{"ok":true,"syncConfigured":true}`; Group sync card shows invite input and Sync now.
 - Validation: 115/115 unit tests, svelte-check 0 errors / 0 warnings, production build green.
 
 ## 2026-12-21 — v5.1 tidy-up: visible storage failures, sync-probe removal, dead code

@@ -189,8 +189,8 @@ Still dormant / later:
 
 - **Cloudflare Workers + D1 backend revived**: restored `src/routes/api` and `src/lib/server`, switched to `@sveltejs/adapter-cloudflare`, created D1 database `campaign-forge-db` and applied `migrations/0001_init.sql`.
 - **Cloudflare sign-in**: browser OAuth with narrowed scopes (`account:read`, `d1:write`, `workers:write`, `workers_scripts:write`); no API token used.
-- **Deployed without invite code**: `INVITE_CODE` binding removed so the Worker could deploy; sync stays off until a group invite code is set. Live URL: `https://campaign-forge.danjns.workers.dev`.
-- **Validation**: 115/115 unit tests, svelte-check 0 errors / 0 warnings, production build green; live app and `/api/health` verified (`syncConfigured: false`).
+- **Invite code set securely**: `INVITE_CODE` saved through the OpenBot secure form and set on Cloudflare; sync is enabled. Live URL: `https://campaign-forge.danjns.workers.dev`.
+- **Validation**: 115/115 unit tests, svelte-check 0 errors / 0 warnings, production build green; live app, `/api/health` (`syncConfigured: true`) and Group sync UI verified.
 
 ## Key decisions
 
