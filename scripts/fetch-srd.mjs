@@ -1,5 +1,9 @@
 // Fetch SRD content from the Open5e API (document slug: wotc-srd) and write
-// static JSON files into static/data/.
+// raw JSON files into data-src/. scripts/build-data.mjs turns those into the
+// bundle the app loads.
+//
+// The API's document filter covers top-level records only, so nested records
+// (archetypes, subraces) from other publishers are removed here before writing.
 //
 // Content provenance:
 //   Open5e API (https://api.open5e.com), filtered to the "wotc-srd" document,
@@ -17,6 +21,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { filterSrd, SRD_SLUG } from './srd-filter.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_DIR = path.join(ROOT, 'data-src');
@@ -52,7 +57,7 @@ async function getJson(url) {
 async function fetchCategory(category) {
 	const results = [];
 	// Open5e paginates with ?page=N; follow the API's own next URL.
-	let url = `${API}/${category}/?document__slug=wotc-srd&limit=${PAGE_SIZE}&format=json`;
+	let url = `${API}/${category}/?document__slug=${SRD_SLUG}&limit=${PAGE_SIZE}&format=json`;
 	let guard = 0;
 	while (url) {
 		let body;
@@ -91,11 +96,13 @@ const meta = {
 };
 
 for (const category of CATEGORIES) {
-  const rows = await fetchCategory(category);
+  const { kept: rows, removed } = filterSrd(await fetchCategory(category));
   const payload = { meta, count: rows.length, results: rows };
   const file = path.join(OUT_DIR, `${category}.json`);
   await writeFile(file, JSON.stringify(payload));
-  console.log(`${category}: ${rows.length} entries -> ${path.relative(ROOT, file)}`);
+  console.log(
+    `${category}: ${rows.length} entries -> ${path.relative(ROOT, file)} (${removed.length} non-SRD records removed)`
+  );
 }
 
 console.log('done');

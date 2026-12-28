@@ -23,7 +23,8 @@ Thumbs.db
 # Generated data bundle (built from data-src/ by scripts/build-data.mjs)
 static/data-bundle.json
 
-# Static publish output (assembled by scripts/make-publish.mjs)
+
+# Leftover output from the retired static packaging step
 dist-static/
 
 # Playwright smoke-test artifacts

@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { listCharacters, removeCharacter, mergeCharacters } from '#lib/stores/characters.svelte.ts';
 	import { computeCharacter, type Character } from '#lib/core/character.ts';
+	import { currentHp } from '#lib/core/play.ts';
 	import { getInviteCode, replaceInviteCode, initSettings } from '#lib/stores/settings.svelte.ts';
 	import { healthCheck, pullCharacters, pushCharacter } from '#lib/sync.ts';
 	import Icon from '#lib/components/Icon.svelte';
@@ -46,7 +47,13 @@
 			syncMessage = pulled.error ?? 'sync failed';
 			return;
 		}
-		mergeCharacters(pulled.characters ?? []);
+		try {
+			mergeCharacters(pulled.characters ?? []);
+		} catch (e) {
+			syncStatus = 'error';
+			syncMessage = e instanceof Error ? e.message : String(e);
+			return;
+		}
 
 		let pushed = 0;
 		let pushError = '';
@@ -116,7 +123,7 @@
 						<span class="badge num">AC {c.draft.armorClass}</span>
 					{/if}
 					{#if comp.maxHp > 0}
-						<span class="badge num">{comp.maxHp} HP</span>
+						<span class="badge num">{currentHp(c.draft)}/{comp.maxHp} HP</span>
 					{/if}
 					<span class="badge num">init {comp.modifiers.dex >= 0 ? '+' : ''}{comp.modifiers.dex}</span>
 				</div>

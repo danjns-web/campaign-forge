@@ -1,7 +1,11 @@
 import { defineConfig, devices } from '@playwright/test';
 
-// Browser smoke tests run against the assembled static bundle, served with
-// the same SPA fallback OpenBot uses. Build + make-publish must run first.
+// Browser smoke tests run against the real Cloudflare build: `vite preview`
+// serves .cloudflare/output in the local Workers runtime (workerd), with a local
+// D1 binding and no Cloudflare account. `npm run build` must run first.
+const PORT = 4174;
+const BASE_URL = `http://127.0.0.1:${PORT}`;
+
 export default defineConfig({
 	testDir: './e2e',
 	fullyParallel: true,
@@ -11,15 +15,16 @@ export default defineConfig({
 	reporter: process.env.CI ? [['line'], ['html', { open: 'never' }]] : 'list',
 	outputDir: 'test-results',
 	use: {
-		baseURL: 'http://127.0.0.1:4174',
+		baseURL: BASE_URL,
 		trace: 'retain-on-failure',
 		screenshot: 'only-on-failure'
 	},
 	webServer: {
-		command: 'node scripts/serve-static.mjs 4174',
-		url: 'http://127.0.0.1:4174',
-		reuseExistingServer: !process.env.CI,
-		timeout: 30_000
+		command: `npm run preview -- --host 127.0.0.1 --port ${PORT} --strictPort`,
+		url: BASE_URL,
+		// A server left running would keep serving the Worker from an older build.
+		reuseExistingServer: false,
+		timeout: 60_000
 	},
 	projects: [
 		{

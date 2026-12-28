@@ -15,7 +15,7 @@
 		classInfoFromSrd,
 		computeCharacter,
 		normalizeDraft,
-		clampSlots,
+		growSlots,
 		type AbilityKey,
 		type CharacterDraft,
 		type SrdClassRecord
@@ -51,6 +51,9 @@
 		return lv >= 1 ? t.pact[lv].level : 0;
 	}
 
+	const rolledLevels = $derived(
+		Object.keys(draft.hpRolls).map(Number).filter((lv) => lv <= draft.level)
+	);
 	const isCaster = $derived(Object.keys(slotTotals).length > 0);
 	const raceAsiText = $derived.by(() => {
 		const record = races.find((r) => r.name === draft.raceName) as RaceEntry | undefined;
@@ -102,8 +105,6 @@
 		draft.skillProficiencies = draft.skillProficiencies
 			.filter((s) => skillChoice.options.includes(s))
 			.slice(0, skillChoice.count || draft.skillProficiencies.length);
-		// slots follow the class table at the current level
-		draft.slots = slotsAtLevel(classTable, draft.level);
 	}
 
 	function onClassChange(className: string) {
@@ -111,6 +112,11 @@
 		const record = classRecord(className);
 		draft.classInfo = record ? classInfoFromSrd(record) : null;
 		applyClassSidegrades(className);
+		// a new class starts with fresh slots, and old rolls and subclass no longer apply
+		draft.slots = slotsAtLevel(classTable, draft.level);
+		draft.arcanaUsed = [];
+		draft.hpRolls = {};
+		draft.subclass = '';
 	}
 
 	function onRaceChange(raceName: string) {
@@ -120,8 +126,9 @@
 	}
 
 	function onLevelChange(level: number) {
+		const before = slotTotals;
 		draft.level = Math.max(1, Math.min(20, Math.round(level)));
-		draft.slots = clampSlots(draft.slots, slotTotals);
+		draft.slots = growSlots(draft.slots, before, slotTotals);
 	}
 
 	function toggleSkill(name: string, on: boolean) {
@@ -166,7 +173,8 @@
 			return;
 		}
 		try {
-			const character = saveCharacter(draft, editingId ?? undefined);
+			const plain = JSON.parse(JSON.stringify(draft)) as CharacterDraft;
+			const character = saveCharacter(normalizeDraft(plain), editingId ?? undefined);
 			const code = getInviteCode();
 			if (code) {
 				const r = await pushCharacter(character);
@@ -208,7 +216,7 @@
 			<label>
 				Class (SRD 5.1)
 				<select onchange={(e) => onClassChange((e.target as HTMLSelectElement).value)}>
-					<option value="">— choose a class —</option>
+					<option value="">Choose a class</option>
 					{#each classes as c (c.slug)}
 						<option value={c.name} selected={draft.className === c.name}>{c.name}</option>
 					{/each}
@@ -218,7 +226,7 @@
 			<label>
 				Species (SRD 5.1)
 				<select onchange={(e) => onRaceChange((e.target as HTMLSelectElement).value)}>
-					<option value="">— choose a species —</option>
+					<option value="">Choose a species</option>
 					{#each races as r (r.slug)}
 						<option value={r.name} selected={draft.raceName === r.name}>{r.name}</option>
 					{/each}
@@ -241,10 +249,17 @@
 				<button class:on={draft.hpMode === 'max'} aria-pressed={draft.hpMode === 'max'} onclick={() => (draft.hpMode = 'max')}>Max rolls</button>
 			</div>
 
+			{#if rolledLevels.length}
+				<p class="field-hint">
+					Hit dice rolled when levelling up are used for level {rolledLevels.join(', ')}.
+				</p>
+				<button class="btn btn-sm" onclick={() => (draft.hpRolls = {})}>Clear rolled HP</button>
+			{/if}
+
 			<div class="grid cols-2">
 				<div>
 					<label>
-						Armor class (optional)
+						Armour class (optional)
 						<input
 							class="input"
 							type="number"
@@ -417,10 +432,10 @@
 				<p><strong>Proficiency:</strong> <span class="gold num">+{computed.proficiency}</span></p>
 				<p>
 					<strong>Max HP:</strong>
-					<span class="gold num">{computed.maxHp || '—'}</span>
-					{draft.classInfo ? `(${draft.classInfo.hitDiceSides}d${draft.classInfo.hitDiceSides}, ${draft.hpMode})` : ''}
+					<span class="gold num">{computed.maxHp || 'Choose a class'}</span>
+					{draft.classInfo ? `(level ${draft.level}, d${draft.classInfo.hitDiceSides}, ${draft.hpMode})` : ''}
 				</p>
-				<p><strong>Spellcasting:</strong> {spellcastingLabel ?? '—'}</p>
+				<p><strong>Spellcasting:</strong> {spellcastingLabel ?? 'None'}</p>
 				<p><strong>Skills:</strong> <span class="num">{draft.skillProficiencies.length}</span> chosen</p>
 			</div>
 		</div>
@@ -437,7 +452,8 @@
 </div>
 
 <p class="small faint">
-	HP "average" is a convenience option, not a rule; roll your HP if your table prefers it.
+	Average uses the fixed value in the SRD class entry. Max rolls is a house option. To roll each
+	level, create the character at level 1 and use Level up on the sheet.
 </p>
 
 <style>

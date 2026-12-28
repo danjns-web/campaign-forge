@@ -1,9 +1,10 @@
 // Builds static/data-bundle.json from data-src/*.json:
-// - strips fields the app never uses (document__*, url, archetypes)
+// - strips fields the app never uses (url, and document__* at every depth)
 // - keeps SRD class tables for spell slots and Warlock pact magic
+// - keeps class archetypes: data-src/ holds SRD 5.1 subclasses only, enforced
+//   by scripts/check-srd.mjs
 // - packs all categories into one JSON document
 // - gzips + base64-encodes it so the whole SRD ships as a single small file
-//   (OpenBot static hosting caps sites at 2 MB / 20 files)
 // Run via the predev/prebuild npm hooks; the app loader decompresses it with
 // the native DecompressionStream API.
 
@@ -16,16 +17,27 @@ const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const SRC_DIR = path.join(ROOT, 'data-src');
 const OUT_FILE = path.join(ROOT, 'static', 'data-bundle.json');
 
-/** Fields removed from every record: repo metadata, links, and unused heavy
- *  structures. Class tables are retained separately for character sheets. */
-const DROP_FIELDS = new Set(['document__slug', 'document__title', 'document__license_url', 'document__url', 'url', 'archetypes']);
+/** Remove Open5e source metadata from a value and everything nested in it. */
+function stripSource(value) {
+	if (Array.isArray(value)) return value.map(stripSource);
+	if (value === null || typeof value !== 'object') return value;
+	return Object.fromEntries(
+		Object.entries(value)
+			.filter(([k]) => !k.startsWith('document__'))
+			.map(([k, v]) => [k, stripSource(v)])
+	);
+}
 
+/** Drop metadata, links and unused tables from a top-level record. Class
+ *  tables are kept for character sheets. */
 function slim(record, keepTable = false) {
-	const out = {};
-	for (const [k, v] of Object.entries(record)) {
-		if (DROP_FIELDS.has(k) || (k === 'table' && !keepTable)) continue;
-		out[k] = v;
-	}
+	const out = stripSource(record);
+	delete out.url;
+	// Spell records carry subclass labels (archetype, circles) that name
+	// subclasses outside the SRD 5.1. The app never reads them.
+	delete out.archetype;
+	delete out.circles;
+	if (!keepTable) delete out.table;
 	return out;
 }
 

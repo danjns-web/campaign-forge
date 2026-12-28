@@ -1,22 +1,29 @@
 # Campaign Forge
 
-D&D 5e table toolkit for any group: SRD compendium, character sheets with
-auto-calcs (skills, spell slots, equipment) and sheet-side dice rolling
-(Normal/Advantage/Disadvantage), a full dice roller, homebrew content
+D&D 5e table toolkit for any group: SRD compendium, playable character sheets
+(current and temporary HP, death saves, hit dice, short and long rests, weapon
+attacks, spells with slots and concentration, SRD class features, subclasses and
+level-up) with sheet-side dice rolling (Normal/Advantage/Disadvantage), a full
+dice roller, homebrew content
 (monsters/NPCs/items), campaigns with journal + initiative tracker, an original
 battle table (`/vtt`) with saved 8×8 maps, tokens, fog, undo/redo, token HP and
 SRD condition labels plus optional local backgrounds, and full local backup /
-restore (`/backup`) to one versioned JSON file. Free to use, hosted as a static
-site on OpenBot.
+restore (`/backup`) to one versioned JSON file. Free to use at
+<https://campaign-forge.danjns.workers.dev>, hosted on Cloudflare Workers.
 
-**Local-first, online-only:** every record stays in this browser's
-`localStorage`; nothing is uploaded. OpenBot's static host blocks service
-workers, so there is no offline cache or installable PWA. Cross-device sync
-remains dormant until a backend/account model is chosen.
+**Your data stays in your browser:** every record is saved in this browser's
+`localStorage`, and the app needs a connection to load (there is no offline cache
+or installable PWA). Sync is optional and off until you enter your group's invite
+code:
 
-Content: [System Reference Document 5.1](https://dnd.wizards.com/resources/systems-reference-document)
-(CC-BY-4.0, Wizards of the Coast) — attribution in the app footer. No copyrighted
-rulebook content, ever.
+| Data | With the invite code |
+| --- | --- |
+| Characters | **Sync now** on the Characters page pulls the group's characters, then uploads yours. Saving the character form (new or edited) also uploads that character. |
+| Dice rolls | Rolls made on the Dice page are uploaded to the group's history. The app does not download them to other devices yet. Rolls made on a character sheet are not uploaded. |
+| Campaigns, homebrew, battle maps | Never sync. Use [Backup & restore](#backup--restore) to move them. |
+
+The rules content comes only from the System Reference Document 5.1. See
+[Licence](#licence).
 
 ## Quick start
 
@@ -87,14 +94,14 @@ from `/homebrew` are a different format and are imported on the Homebrew page.
 | Command | What it does |
 | --- | --- |
 | `npm run dev` | dev server (builds the data bundle first) |
-| `npm run build` | production build → `build/` |
-| `npm run make-publish` | assemble `dist-static/` for hosting, verify caps |
-| `node scripts/serve-static.mjs` | serve `dist-static/` locally with SPA fallback (:4174) |
-| `npm test` | unit tests (dice, character, class tables, custom, combat, VTT, backup) |
+| `npm run build` | production build for Cloudflare Workers → `.cloudflare/output/` |
+| `npm run preview` | serve that build locally in the Workers runtime |
+| `npm run check:srd` | fail if `data-src/` holds anything that is not SRD 5.1 |
+| `npm test` | `check:srd`, then unit tests (dice, character, class tables, custom, combat, VTT, backup) |
 | `npm run check` | typecheck (svelte-check) |
-| `npm run test:e2e` | build + assemble `dist-static/` + Playwright smoke tests |
+| `npm run test:e2e` | build + Playwright smoke tests |
 | `npm run test:e2e:install` | download Playwright Chromium for local e2e runs |
-| `npm run fetch-srd` | refresh `data-src/` from the Open5e SRD API |
+| `npm run fetch-srd` | refresh `data-src/` from the Open5e API, keeping SRD 5.1 records only |
 
 ## Layout
 
@@ -105,21 +112,56 @@ from `/homebrew` are a different format and are imported on the Homebrew page.
   settings, custom content, campaigns, battle maps) and the backup orchestrator
 - `src/lib/components/` — Icon (inline SVG set), Statblock, BattleMapView, shared UI
 - `src/routes/` — pages (compendium, characters, dice, homebrew, campaigns, VTT,
-  backup), client-only SPA
-- `e2e/` — Playwright smoke tests run against the assembled static bundle
+  backup), rendered in the browser
+- `src/routes/api/` + `src/lib/server/` — sync API on the Worker, gated by the
+  invite code
+- `cloudflare.config.ts` + `migrations/` — Worker config, D1 binding and schema
+- `e2e/` — Playwright smoke tests run against the Cloudflare build
 - `data-src/` — raw SRD JSON (Open5e API, `wotc-srd` document)
-- `scripts/` — fetch-srd, build-data (gzipped bundle), make-publish, serve-static
+- `scripts/` — fetch-srd, srd-filter, check-srd, build-data (gzipped bundle)
 - `ui-audit/` — before/after redesign screenshots (desktop + mobile)
-- `migrations/` + `dormant/` — archived Workers/D1 sync backend (see
-  `dormant/README.md`; the app is local-first on static hosting)
 - `PLAN.md` — scope, decisions, architecture
 
-## Publish
+## Tests in CI
 
-Static hosting caps: 20 files / 2 MB total / 1 MB per file. The current
-`dist-static/` bundle is **5 files / 829,198 bytes (~810 KB)** (all route CSS
-is concatenated into one `/app.css` by make-publish; the unused PWA icon PNGs
-were removed in the v5.1 tidy-up). Publish via the OpenBot
-`publish_site` tool with `spaFallback: true` (agent-side, with the maintainer's go-ahead);
-sites expire after 30 days and `replace_site` keeps the URL. The v5 deployment
-uses the existing URL and expires **2027-01-19**.
+Playwright starts `vite preview`, which runs the built Worker in Cloudflare's
+local runtime with a local D1 binding. It needs no Cloudflare account, credentials
+or secrets. Without an `INVITE_CODE`, the sync API answers "not configured" and
+everything else works.
+
+## Deploy
+
+The live app is a Cloudflare Worker with a D1 database, configured in
+`cloudflare.config.ts`. Deploying is a manual step for the maintainer, after
+signing in to Cloudflare:
+
+```bash
+npm run build
+npx cf deploy --prebuilt
+```
+
+Use `--prebuilt`: without it, `cf` calls `vite build` directly, which skips the
+step that generates the SRD data bundle.
+
+The invite code is a Worker secret named `INVITE_CODE` and is never committed.
+Character and dice sync is refused until it is set.
+
+## Licence
+
+**The code is MIT.** See [LICENSE](LICENSE). Copyright 2026 Dan Jones.
+
+**The SRD 5.1 text is not MIT.** The rules content in `data-src/`, and in the data
+bundle built from it, is licensed under
+[CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/legalcode). If you reuse
+it, keep this attribution:
+
+> This work includes material taken from the System Reference Document 5.1 ("SRD 5.1") by Wizards of the Coast LLC and available at https://dnd.wizards.com/resources/systems-reference-document. The SRD 5.1 is licensed under the Creative Commons Attribution 4.0 International License available at https://creativecommons.org/licenses/by/4.0/legalcode.
+
+The SRD text was retrieved through the [Open5e API](https://api.open5e.com),
+which supplies it as JSON. Changes made here: records from other publishers are
+removed, subclass labels that name subclasses outside the SRD are removed from
+spell records, and unused fields are dropped from the bundle. The app footer shows the
+same attribution.
+
+Campaign Forge is an independent project. It is not affiliated with, endorsed by
+or sponsored by Wizards of the Coast.

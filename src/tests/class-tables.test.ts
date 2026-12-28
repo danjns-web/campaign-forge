@@ -56,6 +56,12 @@ describe('parseClassTable', () => {
 		expect(Object.keys(t.slots)).toHaveLength(0);
 	});
 
+	it('reads feature names and skips empty rows', () => {
+		expect(parseClassTable(FIGHTER_TABLE).features[1]).toEqual(['Fighting Style', 'Second Wind']);
+		const gap = '| Level | Features |\n|---|---|\n| 3rd | - |';
+		expect(parseClassTable(gap).features[3]).toEqual([]);
+	});
+
 	it('handles a non-caster table (no slot columns)', () => {
 		const t = parseClassTable(FIGHTER_TABLE);
 		expect(t.isWarlock).toBe(false);

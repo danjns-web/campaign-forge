@@ -13,10 +13,12 @@ export interface ClassTable {
 	/** Warlock pact magic: character level -> { count, slotLevel } */
 	pact: Record<number, { count: number; level: number }>;
 	isWarlock: boolean;
+	/** character level -> feature names from the Features column */
+	features: Record<number, string[]>;
 }
 
 export function emptyClassTable(): ClassTable {
-	return { cantripsKnown: {}, spellsKnown: {}, slots: {}, pact: {}, isWarlock: false };
+	return { cantripsKnown: {}, spellsKnown: {}, slots: {}, pact: {}, isWarlock: false, features: {} };
 }
 
 function intOrDash(cell: string): number {
@@ -54,6 +56,7 @@ export function parseClassTable(md: string | null | undefined): ClassTable {
 	const col = (name: string): number => cols.indexOf(name);
 	const cantripsCol = col('cantrips known');
 	const spellsKnownCol = col('spells known');
+	const featuresCol = col('features');
 	const slotsCols: number[] = [];
 	for (let lvl = 1; lvl <= 9; lvl++) {
 		const i = col(`${lvl}${ordinalSuffix(lvl)}`);
@@ -69,6 +72,12 @@ export function parseClassTable(md: string | null | undefined): ClassTable {
 		const level = ordinalLevel(cells[levelCol] ?? '');
 		if (!level || level < 1 || level > 20) continue;
 
+		if (featuresCol >= 0) {
+			table.features[level] = (cells[featuresCol] ?? '')
+				.split(',')
+				.map((f) => f.trim())
+				.filter((f) => f && !/^[-—–]$/.test(f));
+		}
 		if (cantripsCol >= 0) table.cantripsKnown[level] = intOrDash(cells[cantripsCol] ?? '');
 		if (spellsKnownCol >= 0) table.spellsKnown[level] = intOrDash(cells[spellsKnownCol] ?? '');
 

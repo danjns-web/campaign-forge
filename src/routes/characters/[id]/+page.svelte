@@ -5,35 +5,56 @@
 	import { getCharacter, saveCharacter, removeCharacter } from '#lib/stores/characters.svelte.ts';
 	import { roll, type RollMode, type RollResult } from '#lib/core/dice.ts';
 	import { listHistory, addHistory } from '#lib/stores/history.svelte.ts';
-	import { loadCategory, type GenericEntry } from '#lib/core/srd.ts';
+	import { loadCategory } from '#lib/core/srd.ts';
 	import {
 		ABILITY_KEYS,
 		ABILITY_LABELS,
 		computeCharacter,
-		longRest,
-		clampSlots,
+		normalizeDraft,
+		passivePerception,
 		skillBonus,
 		type Character,
+		type CharacterDraft,
 		type SrdClassRecord
 	} from '#lib/core/character.ts';
-	import { parseClassTable, slotsAtLevel, SKILLS, type ClassTable } from '#lib/core/class-tables.ts';
+	import { parseClassTable, slotsAtLevel, SKILLS } from '#lib/core/class-tables.ts';
+	import {
+		archetypesOf,
+		classFeatures,
+		subclassFeatures,
+		subclassLevel,
+		weaponCritFrom
+	} from '#lib/core/features.ts';
+	import { MAX_LEVEL } from '#lib/core/play.ts';
+	import { signed } from '#lib/core/attacks.ts';
 	import Icon from '#lib/components/Icon.svelte';
+	import Attacks from '#lib/components/sheet/Attacks.svelte';
+	import Features from '#lib/components/sheet/Features.svelte';
+	import Gear from '#lib/components/sheet/Gear.svelte';
+	import HitPoints from '#lib/components/sheet/HitPoints.svelte';
+	import LevelUp from '#lib/components/sheet/LevelUp.svelte';
+	import Rests from '#lib/components/sheet/Rests.svelte';
+	import SheetToast, { type Toast } from '#lib/components/sheet/SheetToast.svelte';
+	import Spells from '#lib/components/sheet/Spells.svelte';
+	import type { SheetActions } from '#lib/components/sheet/types.ts';
 
-	let character = $state<Character | null>(null);
-	let missing = $state(false);
-	let classTable = $state<ClassTable | null>(null);
-	let srdEquipment = $state('');
+	// The store is the only copy of the character. Every change goes through
+	// save(), so a failed write leaves the sheet showing what is really stored.
+	const character = $derived(getCharacter(page.params.id ?? ''));
+	const draft = $derived(character?.draft);
+
+	let classes = $state.raw<SrdClassRecord[]>([]);
+	let classError = $state('');
+	let levelling = $state(false);
 
 	let rollMode = $state<RollMode>('normal');
-	let sheetResult = $state<RollResult | null>(null);
-	let sheetResultLabel = $state('');
+	let toast = $state<Toast | null>(null);
 	let sheetError = $state('');
-	let history = $state<RollResult[]>([]);
+	const history = $derived(listHistory());
 
 	const SHEET_MODE_KEY = 'campaign-forge:sheet-roll-mode';
 
 	onMount(() => {
-		history = listHistory();
 		try {
 			const saved = localStorage.getItem(SHEET_MODE_KEY);
 			if (saved === 'normal' || saved === 'advantage' || saved === 'disadvantage') {
@@ -42,6 +63,42 @@
 		} catch {
 			// storage is optional; the selector still works for this visit
 		}
+		loadCategory('classes')
+			.then((d) => (classes = d.results as unknown as SrdClassRecord[]))
+			.catch(() => {
+				classError = 'The SRD class data did not load, so spells, features and levelling up are hidden. Reload to try again.';
+			});
+	});
+
+	const computed = $derived(draft ? computeCharacter(draft) : null);
+	const record = $derived(classes.find((c) => c.name === draft?.className));
+	const table = $derived(record ? parseClassTable(record.table as string | undefined) : null);
+	const classDesc = $derived(typeof record?.desc === 'string' ? record.desc : '');
+	const isCaster = $derived(
+		!!draft &&
+			!!table &&
+			(Object.keys(slotsAtLevel(table, draft.level)).length > 0 ||
+				(table.cantripsKnown[draft.level] ?? 0) > 0)
+	);
+
+	const archetypes = $derived(archetypesOf(record));
+	const archetype = $derived(archetypes.find((a) => a.name === draft?.subclass));
+	const pickedAt = $derived(table ? subclassLevel(table, record?.subtypes_name) : null);
+	const featuresTo = (level: number) => {
+		if (!table) return { main: [], sub: [] };
+		return {
+			main: classFeatures(table, classDesc, 1, level),
+			sub:
+				archetype && pickedAt !== null && level >= pickedAt
+					? subclassFeatures(archetype, pickedAt, level)
+					: []
+		};
+	};
+	const features = $derived(featuresTo(draft?.level ?? 1));
+	const nextFeatures = $derived.by(() => {
+		const level = (draft?.level ?? 1) + 1;
+		const all = featuresTo(level);
+		return [...all.main, ...all.sub].filter((f) => f.level === level);
 	});
 
 	function setRollMode(next: RollMode) {
@@ -53,119 +110,97 @@
 		}
 	}
 
-	function sheetRoll(label: string, modifier: number) {
-		sheetError = '';
+	function save(next: CharacterDraft, message?: string): boolean {
+		if (!character) return false;
 		try {
-			const notation = modifier === 0
-				? 'd20'
-				: `d20${modifier > 0 ? '+' : ''}${modifier}`;
-			const r = roll(notation, rollMode);
-			sheetResult = r;
-			sheetResultLabel = label;
-			addHistory(r);
-			history = listHistory();
+			// a plain copy, so the store never shares objects with a component
+			saveCharacter(normalizeDraft(JSON.parse(JSON.stringify(next))), character.id);
+			sheetError = '';
+			if (message) toast = { label: message };
+			return true;
 		} catch (e) {
 			sheetError = e instanceof Error ? e.message : String(e);
+			return false;
 		}
 	}
 
-	$effect(() => {
-		const id = page.params.id;
-		if (!id) {
-			character = null;
-			missing = true;
-			return;
+	function showRoll(label: string, result: RollResult, note?: string) {
+		sheetError = '';
+		toast = { label, roll: result, note };
+		try {
+			addHistory(result);
+		} catch (e) {
+			sheetError = `${label}: ${result.total}. ${e instanceof Error ? e.message : String(e)}`;
 		}
-		character = getCharacter(id) ?? null;
-		missing = !character;
-	});
-
-	const computed = $derived(character ? computeCharacter(character.draft) : null);
-	const slotTotals = $derived(character ? slotsAtLevel(classTable, character.draft.level) : {});
-	const isWarlock = $derived(classTable?.isWarlock === true);
-
-	// load the class record (slot table + SRD equipment text) when known
-	$effect(() => {
-		const name = character?.draft.className;
-		if (!name) return;
-		loadCategory('classes')
-			.then((d) => {
-				const record = d.results.find((c) => c.name === name) as unknown as SrdClassRecord | undefined;
-				if (!record) return;
-				classTable = parseClassTable(record.table as string | undefined);
-				srdEquipment = typeof record.equipment === 'string' ? record.equipment : '';
-			})
-			.catch(() => {
-				// class data unavailable: sheet still works without slots/equipment text
-			});
-	});
-
-	let pactSlotLevelVal = $state(0);
-	$effect(() => {
-		if (!character || !classTable?.isWarlock) return;
-		let lv = character.draft.level;
-		while (lv >= 1 && !classTable.pact[lv]) lv--;
-		pactSlotLevelVal = lv >= 1 ? classTable.pact[lv].level : 0;
-	});
-
-	function persist() {
-		if (!character) return;
-		character.draft.slots = clampSlots(character.draft.slots, slotTotals);
-		saveCharacter(character.draft, character.id);
 	}
 
-	function adjustSlot(levelKey: number, delta: number) {
-		if (!character) return;
-		const total = slotTotals[levelKey] ?? 0;
-		const current = character.draft.slots[levelKey] ?? total;
-		character.draft.slots = {
-			...character.draft.slots,
-			[levelKey]: Math.max(0, Math.min(total, current + delta))
-		};
-		persist();
+	const actions: SheetActions = { save, showRoll, mode: () => rollMode };
+
+	function sheetRoll(label: string, modifier: number) {
+		showRoll(label, roll(modifier ? `d20${signed(modifier)}` : 'd20', rollMode));
 	}
 
-	function onLongRest() {
-		if (!character) return;
-		character.draft.slots = longRest(character.draft.slots, slotTotals);
-		persist();
+	/** Save AC or speed; blank clears it. A rejected value goes back to what is stored. */
+	function setStat(field: 'armorClass' | 'speed', input: HTMLInputElement) {
+		if (!draft) return;
+		const value = input.value === '' ? null : Math.round(Number(input.value));
+		const ok = value === null || (Number.isFinite(value) && value >= 0 && value <= 999);
+		if (!ok || !save({ ...draft, [field]: value })) input.value = String(draft[field] ?? '');
 	}
 
 	function onDelete(c: Character) {
-		if (confirm(`Delete ${c.draft.name || 'this character'}?`)) {
+		if (!confirm(`Delete ${c.draft.name || 'this character'}?`)) return;
+		try {
 			removeCharacter(c.id);
 			goto('/characters');
+		} catch (e) {
+			sheetError = e instanceof Error ? e.message : String(e);
 		}
 	}
 </script>
 
 <svelte:head>
-	<title>{character?.draft.name ?? 'Character'} - Campaign Forge</title>
+	<title>{draft?.name ?? 'Character'} - Campaign Forge</title>
 </svelte:head>
 
-{#if missing}
+{#if !character}
 	<div class="card">
 		<p class="error">Character not found on this device.</p>
 		<p><a href="/characters">Back to characters</a></p>
 	</div>
-{:else if character && computed}
+{:else if draft && computed}
 	{@const c = character}
 	<div class="sheet-head">
 		<div>
-			<h1 style="margin:0">{character.draft.name || 'Unnamed'}</h1>
+			<h1 style="margin:0">{draft.name || 'Unnamed'}</h1>
 			<p class="muted" style="margin:0.2rem 0 0">
-				Level {character.draft.level} {character.draft.className}
-				{#if character.draft.raceName}· {character.draft.raceName}{/if}
+				Level {draft.level} {draft.className}
+				{#if archetype}({archetype.name}){/if}
+				{#if draft.raceName}· {draft.raceName}{/if}
 			</p>
 		</div>
 		<div class="row">
+			{#if draft.classInfo && table && draft.level < MAX_LEVEL}
+				<button class="btn btn-sm btn-primary" aria-expanded={levelling} onclick={() => (levelling = !levelling)}>Level up</button>
+			{/if}
 			<button class="btn btn-sm" onclick={() => goto(`/characters/new?edit=${c.id}`)}>
 				<Icon name="pencil" size={15} /> Edit
 			</button>
-			<button class="btn btn-sm btn-danger" aria-label={`Delete ${character.draft.name || 'character'}`} onclick={() => onDelete(c)}>
+			<button class="btn btn-sm btn-danger" aria-label={`Delete ${draft.name || 'character'}`} onclick={() => onDelete(c)}>
 				<Icon name="trash" size={15} />
 			</button>
 		</div>
+	</div>
+
+	{#if classError}<p class="small error" role="alert">{classError}</p>{/if}
+
+	{#if levelling && table && draft.level < MAX_LEVEL}
+		<LevelUp {draft} {table} features={nextFeatures} {actions} onclose={() => (levelling = false)} />
+	{/if}
+
+	<div class="pair">
+		<HitPoints {draft} {actions} />
+		<Rests {draft} {table} {actions} />
 	</div>
 
 	<div class="card sheet-roller">
@@ -181,24 +216,6 @@
 			<button class:on={rollMode === 'disadvantage'} aria-pressed={rollMode === 'disadvantage'} onclick={() => setRollMode('disadvantage')}>Disadvantage</button>
 		</div>
 		<p class="field-hint">Click any modifier below to roll it without leaving your sheet.</p>
-
-		{#if sheetError}
-			<p class="error">{sheetError}</p>
-		{/if}
-		{#if sheetResult}
-			<div class="sheet-result" aria-live="polite">
-				<div class="sheet-result-ring num">{sheetResult.total}</div>
-				<div>
-					<strong>{sheetResultLabel}</strong>
-					<p class="small muted" style="margin:0.2rem 0 0">
-						{sheetResult.notation}
-						{#if sheetResult.mode !== 'normal'} · {sheetResult.mode}{/if}
-						· rolled [{sheetResult.rolls.join(', ')}]
-						{#if sheetResult.mode !== 'normal'}→ kept {sheetResult.kept.join(', ')}{/if}
-					</p>
-				</div>
-			</div>
-		{/if}
 
 		<div class="sheet-history">
 			<div class="row" style="justify-content: space-between">
@@ -221,13 +238,19 @@
 		</div>
 	</div>
 
+	<Attacks {draft} profWeapons={record?.prof_weapons} critFrom={weaponCritFrom(features.sub)} {actions} />
+
+	{#if isCaster && table}
+		<Spells {draft} {table} {classDesc} {actions} />
+	{/if}
+
 	<div class="card">
 		<div class="sect">Abilities</div>
 		<div class="ab-tiles">
 			{#each ABILITY_KEYS as k (k)}
 				<div class="ab-tile">
 					<div class="ab-name">{ABILITY_LABELS[k]}</div>
-					<div class="ab-score num">{character.draft.scores[k]}</div>
+					<div class="ab-score num">{draft.scores[k]}</div>
 					<button
 						class="ab-mod num"
 						aria-label={`Roll ${ABILITY_LABELS[k]} ability check`}
@@ -243,9 +266,15 @@
 	<div class="card">
 		<div class="sect">Combat</div>
 		<div class="stat-grid">
-			<div class="stat"><span class="stat-label">Armor class</span><span class="stat-value num">{character.draft.armorClass ?? '—'}</span></div>
-			<div class="stat"><span class="stat-label">Max HP</span><span class="stat-value num">{character.draft.classInfo ? computed.maxHp : '—'}</span></div>
-			<div class="stat"><span class="stat-label">Speed</span><span class="stat-value num">{character.draft.speed ? `${character.draft.speed} ft` : '—'}</span></div>
+			<label class="stat">
+				<span class="stat-label">Armour class</span>
+				<input class="input stat-value num" type="number" inputmode="numeric" min="0" max="999" value={draft.armorClass ?? ''} onchange={(e) => setStat('armorClass', e.currentTarget)} />
+			</label>
+			<label class="stat">
+				<span class="stat-label">Speed (ft)</span>
+				<input class="input stat-value num" type="number" inputmode="numeric" min="0" max="999" value={draft.speed ?? ''} onchange={(e) => setStat('speed', e.currentTarget)} />
+			</label>
+			<div class="stat"><span class="stat-label">Max HP</span><span class="stat-value num">{draft.classInfo ? computed.maxHp : 'No class'}</span></div>
 			<div class="stat"><span class="stat-label">Proficiency</span><span class="stat-value num gold">+{computed.proficiency}</span></div>
 			<div class="stat">
 				<span class="stat-label">Initiative</span>
@@ -257,7 +286,7 @@
 					{computed.modifiers.dex >= 0 ? '+' : ''}{computed.modifiers.dex}
 				</button>
 			</div>
-			<div class="stat"><span class="stat-label">Passive Perception</span><span class="stat-value num">{10 + computed.modifiers.wis}</span></div>
+			<div class="stat"><span class="stat-label">Passive Perception</span><span class="stat-value num" data-testid="passive-perception">{passivePerception(draft)}</span></div>
 		</div>
 		<div class="save-list" aria-label="Saving throws">
 			{#each ABILITY_KEYS as k (k)}
@@ -276,15 +305,15 @@
 				</button>
 			{/each}
 		</div>
-		<p class="field-hint">★ marks class saving throw proficiencies from the SRD class record.</p>
+		<p class="field-hint">A star marks a saving throw proficiency from the SRD class record.</p>
 	</div>
 
 	<div class="card">
 		<div class="sect">Skills</div>
 		<div class="skill-list">
 			{#each SKILLS as s (s.name)}
-				{@const prof = character.draft.skillProficiencies.includes(s.name)}
-				{@const bonus = skillBonus(character.draft.scores, computed.modifiers, computed.proficiency, s.name, prof)}
+				{@const prof = draft.skillProficiencies.includes(s.name)}
+				{@const bonus = skillBonus(draft.scores, computed.modifiers, computed.proficiency, s.name, prof)}
 				<button
 					class="skill-row"
 					class:prof
@@ -298,93 +327,45 @@
 			{/each}
 		</div>
 		<p class="field-hint">
-			{character.draft.skillProficiencies.length
-				? `★ = proficient (chosen at build time; edit the character to change).`
+			{draft.skillProficiencies.length
+				? 'A star marks a proficient skill. Use Edit to change them.'
 				: 'No skill proficiencies chosen yet.'}
 		</p>
 	</div>
 
-	{#if Object.keys(slotTotals).length > 0}
-		<div class="card">
-			<div class="row" style="justify-content: space-between">
-				<div class="sect" style="flex:1">Spell slots</div>
-				<button class="btn btn-sm btn-ghost" onclick={onLongRest}>
-					<Icon name="moon" size={15} /> Long rest
-				</button>
-			</div>
-			{#if isWarlock}
-				<div class="slot-row">
-					<span class="slot-label">Pact Magic (level {pactSlotLevelVal})</span>
-					<span class="stepper">
-						<button class="step" aria-label="Fewer pact slots" onclick={() => adjustSlot(1, -1)}
-							disabled={(character.draft.slots[1] ?? (slotTotals[1] ?? 0)) <= 0}>−</button>
-						<span class="step-count num">{character.draft.slots[1] ?? (slotTotals[1] ?? 0)} / {slotTotals[1] ?? 0}</span>
-						<button class="step" aria-label="More pact slots" onclick={() => adjustSlot(1, 1)}
-							disabled={(character.draft.slots[1] ?? (slotTotals[1] ?? 0)) >= (slotTotals[1] ?? 0)}>+</button>
-					</span>
-				</div>
-			{:else}
-				{#each Object.entries(slotTotals) as [lvl, total] (lvl)}
-					<div class="slot-row">
-						<span class="slot-label">Level {lvl}</span>
-						<span class="stepper">
-							<button class="step" aria-label={`Fewer level ${lvl} slots`} onclick={() => adjustSlot(Number(lvl), -1)}
-								disabled={(character.draft.slots[Number(lvl)] ?? total) <= 0}>−</button>
-							<span class="step-count num">{character.draft.slots[Number(lvl)] ?? total} / {total}</span>
-							<button class="step" aria-label={`More level ${lvl} slots`} onclick={() => adjustSlot(Number(lvl), 1)}
-								disabled={(character.draft.slots[Number(lvl)] ?? total) >= total}>+</button>
-						</span>
-					</div>
-				{/each}
-			{/if}
-			<p class="field-hint">Slot table from the SRD class record. Spend and restore here; long rest resets everything.</p>
-		</div>
+	{#if table}
+		<Features
+			{draft}
+			features={features.main}
+			{archetypes}
+			{archetype}
+			subclassFeatures={features.sub}
+			{pickedAt}
+			subtypesName={typeof record?.subtypes_name === 'string' ? record.subtypes_name : ''}
+			{actions}
+		/>
 	{/if}
 
-	<div class="card">
-		<div class="sect">Equipment</div>
-		{#if character.draft.equipment.length}
-			<table>
-				<tbody>
-					{#each character.draft.equipment as item (item.name)}
-						<tr>
-							<td style="width:3.5rem" class="num muted">{item.qty}×</td>
-							<td>{item.name || '—'}</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		{:else}
-			<p class="muted small">Nothing listed yet. Add gear while editing the character.</p>
-		{/if}
-		{#if srdEquipment}
-			<details style="margin-top:0.6rem">
-				<summary class="small gold" style="cursor:pointer">SRD starting equipment for {character.draft.className}</summary>
-				<p class="small muted" style="white-space: pre-wrap; margin-top:0.5rem">{srdEquipment}</p>
-			</details>
-		{/if}
-	</div>
-
-	{#if character.draft.notes}
-		<div class="card">
-			<div class="sect">Notes</div>
-			<p class="small" style="white-space: pre-wrap; margin:0">{character.draft.notes}</p>
-		</div>
-	{/if}
+	<Gear {draft} srdEquipment={typeof record?.equipment === 'string' ? record.equipment : ''} {actions} />
 
 	<div class="row">
 		<a class="btn btn-sm btn-ghost" href="/characters"><Icon name="back" size={15} /> Back to list</a>
 	</div>
 
-	<p class="faint small">Created {new Date(character.createdAt).toLocaleString()}.</p>
-{:else}
-	<div class="grid" aria-busy="true">
-		<div class="skeleton" style="height:120px"></div>
-		<div class="skeleton"></div>
-	</div>
+	<p class="faint small">Created {new Date(c.createdAt).toLocaleString()}.</p>
 {/if}
 
+<SheetToast {toast} error={sheetError} onclose={() => { toast = null; sheetError = ''; }} />
+
 <style>
+	@media (min-width: 900px) {
+		.pair {
+			display: grid;
+			grid-template-columns: 3fr 2fr;
+			gap: 1rem;
+			align-items: start;
+		}
+	}
 	.sheet-roller {
 		border-color: var(--gold-soft);
 	}
@@ -395,36 +376,12 @@
 			width: 100%;
 		}
 		.sheet-mode button {
-			padding: 0 0.35rem;
+			padding: 0 0.2rem;
+			font-size: 0.82rem;
 		}
 	}
 	.roller-heading {
 		margin-bottom: 0.65rem;
-	}
-	.sheet-result {
-		display: flex;
-		align-items: center;
-		gap: 0.8rem;
-		margin-top: 0.8rem;
-		padding: 0.65rem;
-		border: 1px solid var(--gold-soft);
-		border-radius: var(--radius-sm);
-		background: var(--gold-faint);
-	}
-	.sheet-result-ring {
-		width: 64px;
-		height: 64px;
-		flex: 0 0 64px;
-		border-radius: 50%;
-		border: 2px solid var(--gold-soft);
-		background: var(--panel-2);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		font-family: var(--font-display);
-		font-size: 2rem;
-		font-weight: 700;
-		color: var(--gold-bright);
 	}
 	.sheet-history {
 		margin-top: 0.8rem;
@@ -546,6 +503,13 @@
 		display: flex;
 		flex-direction: column;
 	}
+	label.stat {
+		margin: 0;
+	}
+	.stat .input {
+		margin-top: 0.2rem;
+		padding: 0.1rem 0.5rem;
+	}
 	.stat-label {
 		font-size: 0.72rem;
 		text-transform: uppercase;
@@ -575,8 +539,15 @@
 		min-height: 44px;
 		gap: 0.5rem;
 		padding: 0.28rem 0.45rem;
+		border: none;
 		border-radius: 7px;
+		background: transparent;
+		color: var(--text);
 		font-size: 0.95rem;
+		text-align: left;
+	}
+	.skill-row:hover {
+		background: var(--panel-2);
 	}
 	.skill-row.prof {
 		background: var(--gold-faint);
@@ -588,19 +559,5 @@
 	}
 	.skill-name {
 		flex: 1;
-	}
-	.slot-row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.8rem;
-		padding: 0.35rem 0;
-		border-bottom: 1px solid var(--line);
-	}
-	.slot-row:last-of-type {
-		border-bottom: none;
-	}
-	.slot-label {
-		font-weight: 600;
 	}
 </style>

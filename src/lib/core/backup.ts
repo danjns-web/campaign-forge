@@ -112,6 +112,76 @@ function requireRecord(value: unknown, label: string): Record<string, unknown> {
 	return value;
 }
 
+function checkWhole(value: unknown, label: string, field: string, min: number, max: number): void {
+	if (!Number.isInteger(value) || (value as number) < min || (value as number) > max) {
+		fail(label, `has an invalid "${field}".`);
+	}
+}
+
+function checkTypes(
+	row: Record<string, unknown>,
+	label: string,
+	fields: string[],
+	type: 'string' | 'boolean'
+): void {
+	for (const field of fields) {
+		if (typeof row[field] !== type) fail(label, `has an invalid "${field}".`);
+	}
+}
+
+/** Fields added for the playable sheet. All optional: older backups have none. */
+function checkPlayState(draft: Record<string, unknown>, label: string): void {
+	if (draft.currentHp !== undefined && draft.currentHp !== null) {
+		checkWhole(draft.currentHp, label, 'currentHp', 0, 9999);
+	}
+	if (draft.tempHp !== undefined) checkWhole(draft.tempHp, label, 'tempHp', 0, 9999);
+	if (draft.hitDiceSpent !== undefined) {
+		checkWhole(draft.hitDiceSpent, label, 'hitDiceSpent', 0, 20);
+	}
+	if (draft.deathSaves !== undefined) {
+		const saves = requireRecord(draft.deathSaves, `${label} death saves`);
+		checkWhole(saves.successes, `${label} death saves`, 'successes', 0, 3);
+		checkWhole(saves.failures, `${label} death saves`, 'failures', 0, 3);
+	}
+	if (draft.hpRolls !== undefined) {
+		const rolls = requireRecord(draft.hpRolls, `${label} rolled HP`);
+		for (const [level, die] of Object.entries(rolls)) {
+			checkWhole(Number(level), `${label} rolled HP`, 'level', 2, 20);
+			checkWhole(die, `${label} rolled HP`, `level ${level}`, 1, 20);
+		}
+	}
+	if (draft.subclass !== undefined) checkTypes(draft, label, ['subclass'], 'string');
+	if (draft.concentration !== undefined && draft.concentration !== null) {
+		checkTypes(draft, label, ['concentration'], 'string');
+	}
+	if (draft.arcanaUsed !== undefined) {
+		for (const level of requireArray(draft.arcanaUsed, label, 'arcanaUsed')) {
+			checkWhole(level, label, 'arcanaUsed', 1, 9);
+		}
+	}
+	if (draft.attacks !== undefined) {
+		requireArray(draft.attacks, label, 'attacks').forEach((item, index) => {
+			const at = `${label} attack ${index + 1}`;
+			const row = requireRecord(item, at);
+			checkTypes(row, at, ['id', 'name', 'damageDice', 'damageType', 'versatileDice'], 'string');
+			checkTypes(row, at, ['twoHanded', 'ranged', 'finesse', 'proficient'], 'boolean');
+			checkWhole(row.magicBonus, at, 'magicBonus', -10, 10);
+			if (row.ability !== null && !(ABILITY_KEYS as readonly unknown[]).includes(row.ability)) {
+				fail(at, 'has an invalid "ability".');
+			}
+		});
+	}
+	if (draft.spells !== undefined) {
+		requireArray(draft.spells, label, 'spells').forEach((item, index) => {
+			const at = `${label} spell ${index + 1}`;
+			const row = requireRecord(item, at);
+			checkTypes(row, at, ['slug', 'name'], 'string');
+			checkTypes(row, at, ['prepared'], 'boolean');
+			checkWhole(row.level, at, 'level', 0, 9);
+		});
+	}
+}
+
 function parseCharacter(value: unknown, label: string): Character {
 	const raw = requireRecord(value, label);
 	requireString(raw.id, label, 'id');
@@ -168,6 +238,7 @@ function parseCharacter(value: unknown, label: string): Character {
 			requireNumber(row.qty, `${label} draft equipment ${index + 1}`, 'qty');
 		});
 	}
+	checkPlayState(draft, `${label} draft`);
 	if (draft.classInfo !== undefined && draft.classInfo !== null && !isRecord(draft.classInfo)) {
 		fail(`${label} draft`, 'has an invalid "classInfo".');
 	}

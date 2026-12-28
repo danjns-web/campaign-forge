@@ -1,5 +1,5 @@
 // Settings: the group invite code, stored locally. It is sent as
-// X-Invite-Code on optional sync calls; sync is dormant on static hosting.
+// X-Invite-Code on optional sync calls to the Worker.
 
 import { browser } from '$app/env';
 

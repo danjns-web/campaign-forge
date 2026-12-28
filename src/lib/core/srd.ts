@@ -76,6 +76,39 @@ export interface GenericEntry {
 	[special: string]: unknown;
 }
 
+/** Spell fields as they appear in the bundle (Open5e v1 shape). */
+export interface SrdSpellRecord extends GenericEntry {
+	desc: string;
+	higher_level: string;
+	level_int: number;
+	school: string;
+	casting_time: string;
+	range: string;
+	duration: string;
+	components: string;
+	material: string;
+	can_be_cast_as_ritual: boolean;
+	requires_concentration: boolean;
+	/** lower-case class names, e.g. ["druid", "wizard"] */
+	spell_lists: string[];
+}
+
+export interface SrdWeaponRecord extends GenericEntry {
+	/** e.g. "Martial Ranged Weapons" */
+	category: string;
+	damage_dice: string;
+	damage_type: string;
+	/** e.g. ["finesse", "versatile (1d10)"]; null for the morningstar */
+	properties: string[] | null;
+}
+
+/** A subclass nested in an SRD class record. */
+export interface SrdArchetype {
+	name: string;
+	slug: string;
+	desc: string;
+}
+
 export type CategoryKey =
 	| 'monsters'
 	| 'spells'

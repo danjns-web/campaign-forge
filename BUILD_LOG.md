@@ -2,6 +2,18 @@
 
 Running log of what was built, tried and decided. Newest first.
 
+## 2026-12-28 — playable sheet, SRD-only data, MIT licence, CI repair
+
+- Fixed maximum HP (Constitution at every level) and Passive Perception.
+- Character sheets now track HP, death saves, hit dice, rests, attacks, spells,
+  features, SRD subclasses and level-up.
+- Removed non-SRD subclasses, one subrace and spell subclass labels. Added an
+  SRD-only check to `npm test`.
+- Added an MIT licence for the code. SRD text remains CC-BY-4.0.
+- CI had failed since the Cloudflare move because it still packaged the old
+  static site. Playwright now runs against the Cloudflare build.
+- Local checks before deploy are recorded with the release below.
+
 ## 2026-12-28 — Cloudflare Workers + D1 deployed; sync off until invite code
 
 - Restored the dormant API routes and server library, switched to the Cloudflare adapter, created D1 database `campaign-forge-db` and applied the initial schema.

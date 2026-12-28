@@ -175,6 +175,63 @@ describe('backup format', () => {
 	});
 });
 
+describe('playable sheet fields in backups', () => {
+	const NEW_FIELDS = [
+		'currentHp', 'tempHp', 'deathSaves', 'hitDiceSpent', 'hpRolls',
+		'subclass', 'attacks', 'spells', 'concentration', 'arcanaUsed'
+	] as const;
+
+	it('loads a backup made before the playable sheet with nothing lost', () => {
+		const file = clone(fileWith(sampleData()));
+		const old = file.data.characters[0].draft as unknown as Record<string, unknown>;
+		for (const field of NEW_FIELDS) delete old[field];
+		old.notes = 'Owes Mabel 5 gp';
+		old.slots = { 1: 2 };
+		old.equipment = [{ name: 'Rope', qty: 2 }];
+		const parsed = parseBackup(JSON.stringify(file)).data.characters[0].draft;
+		expect(parsed).toMatchObject(old);
+		expect(parsed.currentHp).toBeNull();
+		expect(parsed.attacks).toEqual([]);
+	});
+
+	const played = () => {
+		const file = clone(fileWith(sampleData()));
+		Object.assign(file.data.characters[0].draft, {
+			currentHp: 7, tempHp: 2, deathSaves: { successes: 1, failures: 0 }, hitDiceSpent: 1,
+			hpRolls: { 2: 8 }, subclass: 'Champion', concentration: 'Bless', arcanaUsed: [6],
+			attacks: [{
+				id: 'a1', name: 'Longsword', damageDice: '1d8', damageType: 'slashing', versatileDice: '1d10',
+				twoHanded: false, ranged: false, finesse: false, ability: null, proficient: true, magicBonus: 1
+			}],
+			spells: [{ slug: 'bless', name: 'Bless', level: 1, prepared: true }]
+		});
+		return file;
+	};
+
+	it('round-trips play state', () => {
+		const file = played();
+		expect(parseBackup(serializeBackup(file))).toEqual(file);
+	});
+
+	it.each([
+		['currentHp', -1],
+		['tempHp', 'x'],
+		['hitDiceSpent', 21],
+		['deathSaves', { successes: 4, failures: 0 }],
+		['hpRolls', { 1: 6 }],
+		['hpRolls', { 2: 0 }],
+		['subclass', 3],
+		['concentration', 3],
+		['arcanaUsed', ['six']],
+		['attacks', [{ id: 'a1', name: 'Longsword' }]],
+		['spells', [{ slug: 'bless', name: 'Bless', level: 12, prepared: true }]]
+	])('rejects a malformed %s', (field, value) => {
+		const file = played();
+		Object.assign(file.data.characters[0].draft, { [field]: value });
+		expect(() => parseBackup(JSON.stringify(file))).toThrow(/Character 1 draft/);
+	});
+});
+
 describe('backup validation', () => {
 	it('rejects non-JSON, wrong formats and unsupported versions', () => {
 		expect(() => parseBackup('not json')).toThrow(/not valid JSON/);

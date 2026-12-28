@@ -38,6 +38,37 @@ test('character creation and dice roll', async ({ page }) => {
 	await expect(page.locator('table').getByRole('cell', { name: /^d20 \[/ }).first()).toBeVisible();
 });
 
+test('playable sheet: damage, attack and level up survive a reload', async ({ page }) => {
+	await page.goto('/characters/new');
+	await page.getByLabel('Name', { exact: true }).fill('Sheet');
+	await page.getByLabel(/^Class/).selectOption({ label: 'Fighter' });
+	await page.getByLabel(/^Species/).selectOption({ label: 'Human' });
+	await page.getByRole('button', { name: 'Create character' }).click();
+	await expect(page).toHaveURL(/\/characters\/[0-9a-f-]+$/);
+
+	const hp = page.getByTestId('hp-current');
+	const start = Number(await hp.innerText());
+	expect(start).toBeGreaterThan(1);
+	await page.getByLabel('Amount', { exact: true }).fill('3');
+	await page.getByRole('button', { name: 'Damage', exact: true }).click();
+	await expect(hp).toHaveText(String(start - 3));
+
+	await page.getByRole('button', { name: 'Add attack' }).click();
+	await page.getByLabel('SRD weapon').selectOption({ label: 'Longsword' });
+	await page.getByRole('button', { name: 'Add to sheet' }).click();
+	await page.getByRole('button', { name: 'Roll Longsword attack' }).click();
+	await expect(page.getByTestId('roll-total')).toHaveText(/^\d+$/);
+
+	await page.getByRole('button', { name: 'Level up' }).click();
+	await page.getByRole('button', { name: 'Go up to level 2' }).click();
+	await expect(page.getByText('Level 2 Fighter')).toBeVisible();
+
+	await page.reload();
+	await expect(hp).not.toHaveText(String(start));
+	await expect(page.getByRole('button', { name: 'Roll Longsword attack' })).toBeVisible();
+	await expect(page.getByText('Level 2 Fighter')).toBeVisible();
+});
+
 test('campaign, campaign-linked VTT tools, keyboard, HP/conditions, background and reload', async ({
 	page
 }) => {
@@ -176,4 +207,20 @@ test('full backup export, invalid import rejection, merge and replace', async ({
 	await expect(page.getByRole('status')).toContainText('Restored 1 records');
 	await page.goto('/campaigns');
 	await expect(page.getByRole('link', { name: 'Backup test', exact: true })).toBeVisible();
+});
+
+test('battle table opens by direct URL', async ({ page }) => {
+	const response = await page.goto('/vtt');
+	expect(response?.status()).toBe(200);
+	await expect(page).toHaveURL(/\/vtt$/);
+	await expect(page.getByRole('heading', { level: 1, name: 'Battle table' })).toBeVisible();
+	await expect(page.getByLabel('New battle map name')).toBeVisible();
+});
+
+test('health endpoint answers with JSON from the Worker', async ({ request }) => {
+	const response = await request.get('/api/health');
+	expect(response.status()).toBe(200);
+	expect(response.headers()['content-type']).toContain('application/json');
+	// syncConfigured depends on whether INVITE_CODE is set, which it is not in CI.
+	expect(await response.json()).toEqual({ ok: true, syncConfigured: expect.any(Boolean) });
 });

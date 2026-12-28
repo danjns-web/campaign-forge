@@ -1,8 +1,9 @@
 // Character storage: localStorage-backed with runes. Local-first means data
-// stays in this browser; it does not imply offline caching on static hosting.
+// stays in this browser unless the group turns on invite-code sync.
 
 import { browser } from '$app/env';
 import {
+	mergeCharacterLists,
 	newCharacterId,
 	normalizeDraft,
 	type Character,
@@ -84,15 +85,8 @@ export function removeCharacter(id: string): void {
 
 /** Replace the local list with a merged set (used after pulling from the API). */
 export function mergeCharacters(incoming: Character[]): void {
-	const byId = new Map(characters.map((c) => [c.id, c]));
-	for (const inc of incoming) {
-		const local = byId.get(inc.id);
-		if (!local || inc.updatedAt > local.updatedAt) {
-			byId.set(inc.id, inc);
-		}
-	}
 	const previous = characters;
-	characters = [...byId.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+	characters = mergeCharacterLists(characters, incoming);
 	if (!persist()) {
 		characters = previous;
 		throw new Error(storageSaveMessage('characters'));

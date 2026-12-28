@@ -192,6 +192,73 @@ Still dormant / later:
 - **Invite code set securely**: `INVITE_CODE` saved through the OpenBot secure form and set on Cloudflare; sync is enabled. Live URL: `https://campaign-forge.danjns.workers.dev`.
 - **Validation**: 115/115 unit tests, svelte-check 0 errors / 0 warnings, production build green; live app, `/api/health` (`syncConfigured: true`) and Group sync UI verified.
 
+## Playable sheet and open-source cleanup (built 2026-12-28, not yet deployed)
+
+- **Sheet fixes**: maximum HP now adds the Constitution modifier at every level,
+  and Passive Perception includes Perception proficiency.
+- **Playable sheet**: current and temporary HP, death saves, hit dice, short and
+  long rests, weapon attacks from the SRD table, spells with slots,
+  concentration and rituals, SRD class features and the 12 SRD subclasses, and
+  guided level-up. Older saved characters still load.
+- **SRD only**: removed 95 non-SRD subclasses and one non-SRD subrace from
+  `data-src/`, and the subclass labels on spell records. `npm test` fails if a
+  non-SRD record returns.
+- **Licence**: code is MIT. SRD 5.1 text stays CC-BY-4.0.
+- **CI**: Playwright now runs against the Cloudflare build. The old static
+  packaging scripts are gone.
+
+## v7 proposal: live battle table with video (planned 2026-12-28, not started)
+
+Goal: one link for the whole session: map, tokens, sheets, dice and faces, with no
+separate Owlbear Rodeo, Teams, Zoom or Discord.
+
+### Hosting
+
+- **Pages: OpenBot hosting** (Dan's request, reading "grok bot" as OpenBot). It is
+  static only: 20 files / 2 MB, renewed every 30 days. Its only CSP rule is
+  `worker-src 'none'`, so pages may call another host. Keep the static packaging.
+- **Live service: a separate Cloudflare Worker** for sync, rooms and call set-up.
+  SvelteKit's Cloudflare adapter does not support Durable Objects, so rooms need
+  their own Worker anyway. It must allow only the app's own origins.
+- **Images: SQLite inside each room's Durable Object** (rows up to 8 MB, 5 GB total on
+  the free plan). R2 is avoided because it needs a checkout.
+
+### Phases
+
+| # | Phase | Done when |
+| --- | --- | --- |
+| 1 | **Proper map**: any grid size, pan, pinch zoom, drag, token sizes and art, map images with grid alignment, ruler, drawing, area shapes, brush and polygon fog | A 40x30 map is smooth on a real iPad; old 8x8 maps open unchanged; keyboard use still works |
+| 2 | **Live rooms**: join link, DM approval, DM and player roles, token ownership, pointers, reconnect, shared undo rules | Two devices see a move in under half a second; the server never sends hidden tokens to players; a dropped iPad rejoins cleanly |
+| 3 | **Video and voice**: camera strip beside the map, mute, camera off, device picker, speaker highlight, audio-only fallback | Five people hold a call for a full session with the map in use |
+| 4 | **D&D link-up**: sheet HP and conditions on tokens, shared initiative, shared dice log with hidden DM rolls | Damage on a sheet shows on the token for everyone |
+| 5 | **Line of sight**: walls, doors, light and darkvision | Players see only what their tokens can see, enforced by the server |
+
+Left out on purpose: hex and isometric grids, animated maps, third-party extensions,
+automatic wall detection, call recording.
+
+### Video design
+
+- Use Cloudflare Realtime's SFU (a relay: each device uploads once). Direct
+  device-to-device calls strain home uploads and iPads from about 4 to 6 people.
+- Free allowance: 1,000 GB a month, then $0.05/GB. Estimate: 5 people at about
+  1 Mbps per stream is about 9 GB an hour, or 36 GB for a 4-hour session.
+- Lower quality for small tiles, pause hidden video, and stop new calls well before
+  the allowance. Call keys stay on the Worker, never in the page.
+- Unverified: whether switching Realtime on asks for a payment card. If it does, stop
+  and ask Dan.
+
+### Risks
+
+- iPad Safari may pause camera and sound when the app is in the background or locked.
+  Test on real devices before relying on it for a session.
+- The shared invite code cannot tell DM from player, so rooms need their own DM key.
+- Owlbear's app code is not reusable here: 1.0 is non-profit use only and its official
+  extensions are mostly GPL-3.0. Build from scratch; copy no code or art.
+
+Sources (2026-12-28): Cloudflare docs for Durable Objects pricing and limits, R2 get
+started, Realtime pricing; SvelteKit adapter-cloudflare docs; owlbear.rodeo/pricing
+(through search; the site blocks automated reads); github.com/owlbear-rodeo.
+
 ## Key decisions
 
 | Decision | Choice | Why |
