@@ -2,6 +2,13 @@
 
 Running log of what was built, tried and decided. Newest first.
 
+## 2026-12-28: Realtime configured for calls
+
+- Activated Cloudflare Realtime with Dan's approval; checkout showed $0 due today. Created the Serverless SFU app `campaign-forge`, stored its App ID and App Secret as Worker secrets, added bindings and deployed.
+- Updated the call page and docs to distinguish a configured service from verified media. A safe configuration probe and join check passed; the test membership was removed.
+- Validation: 223/223 unit tests, svelte-check 0 errors / 0 warnings, production build and 9/9 Playwright tests. Local preview emits a non-fatal warning about missing dummy Realtime secrets.
+- Remaining: a two-device media call, a physical iPad camera/microphone test and a Cloudflare usage/billing review.
+
 ## 2026-12-28: camera-off audio playback fix
 
 - Fixed remote call tiles so camera-off or audio-only participants keep an audio player instead of losing their voice with the picture.

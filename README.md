@@ -73,9 +73,10 @@ assigned tokens and receive a fog-safe board; hidden token IDs are not included 
 player assignment data. Rooms use a separate Cloudflare Worker,
 `campaign-forge-rooms`, with SQLite-backed Durable Objects.
 
-Video calling is **not enabled yet**. The call code is a draft and returns a
-configuration error until Cloudflare Realtime credentials and Worker bindings are
-configured. Do not enter or enable paid Realtime services without Dan's approval.
+Audio and video calling is **configured through Cloudflare Realtime**. The app and
+Worker secrets are deployed, but a real two-device call and physical iPad
+camera/microphone test are still needed. Usage beyond the included allowance may
+be billed; see `live/calls/README.md`.
 
 ## Backup & restore
 
@@ -167,8 +168,9 @@ npm install
 npx cf deploy
 ```
 
-Video remains disabled until Realtime credentials and bindings are explicitly
-configured; see `live/calls/README.md`.
+Realtime app values are stored as the Worker secrets `REALTIME_APP_ID` and
+`REALTIME_APP_SECRET`; see `live/calls/README.md`. Real device testing remains
+pending.
 
 ## Licence
 

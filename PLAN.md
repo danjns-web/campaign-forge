@@ -210,9 +210,9 @@ Still dormant / later:
 ## v7: live battle table with video (map and rooms deployed 2026-12-28)
 
 Status: larger map controls and live DM/player rooms are implemented and deployed.
-The video code is a draft only; Cloudflare Realtime credentials, bindings and any
-required payment approval are still pending. The two-device live-room trial and a
-real iPad camera test remain to be done.
+Cloudflare Realtime is configured and the app and Worker bindings are deployed.
+Full media negotiation, the two-device live-room trial and a real iPad
+camera/microphone test remain to be done.
 
 Goal: one link for the whole session: map, tokens, sheets, dice and faces, with no
 separate Owlbear Rodeo, Teams, Zoom or Discord.

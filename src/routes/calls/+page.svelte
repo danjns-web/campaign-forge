@@ -10,8 +10,9 @@
 	<div>
 		<h1>Calls</h1>
 		<p class="sub">
-			Video calling is a draft and is not enabled yet. Cloudflare Realtime credentials and Worker
-			bindings are needed before a call can join. Live rooms still work for map play without video.
+			Audio and video calling is configured through Cloudflare Realtime. Camera and microphone
+			access is requested when you join. A real two-device and iPad test is still needed before
+			relying on it for a session.
 		</p>
 	</div>
 </div>

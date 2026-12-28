@@ -3,9 +3,11 @@
 This folder holds the Worker code that talks to Cloudflare Realtime SFU.
 The browser never sees the SFU app secret.
 
-**Status: draft, not enabled.** No Realtime app, credentials or Worker bindings
-are configured in the current deployment. Joining returns a configuration error;
-the map and live-room features do not depend on video working.
+**Status: configured, media verification pending.** A Serverless SFU app named
+`campaign-forge` has been created. Its App ID and App Secret are stored as Worker
+secrets, and the main Worker has been deployed. The join endpoint accepted a test
+membership, which was removed afterwards. Full media negotiation, a two-device
+call and a physical iPad camera/microphone test are still needed.
 
 ## Secrets
 
@@ -33,16 +35,11 @@ minutes in D1 tables it creates (`call_usage`, `call_members`).
 Gigabytes are a local estimate: `0.012` GB per participant-minute. That is not
 billed Cloudflare egress. If D1 is reset, the local count starts again.
 
-## What still has to happen in Cloudflare
+## Current setup and remaining checks
 
-1. Create a Serverless SFU app in the dashboard, or with a token that has
-   Realtime permission. The current login used for this repo does not include
-   that permission, so this code does not create the app.
-2. Save the App ID and App Secret.
-3. Put those values on the Worker as `REALTIME_APP_ID` and `REALTIME_APP_SECRET`.
-4. Bind D1 as `DB` (already used by the rest of the app).
-5. STUN uses `stun.cloudflare.com`. TURN is not configured here, because TURN
-   keys are a separate Cloudflare setup.
-
-Until those secrets exist, `/calls` can load, but joining a room returns a
-configuration error.
+- The Serverless SFU app is named `campaign-forge`; no app values are committed.
+- D1 is bound as `DB`. STUN uses `stun.cloudflare.com`; TURN is not configured
+  because TURN keys are a separate Cloudflare setup.
+- Test publishing and subscribing with two browser devices before a group session.
+- Test the physical iPad camera and microphone, and review Cloudflare usage and
+  billing. The local budget is only an estimate, not a bill.
