@@ -3,10 +3,14 @@
 
 	let { tile }: { tile: CallTile } = $props();
 	let videoEl: HTMLVideoElement | undefined = $state();
+	let audioEl: HTMLAudioElement | undefined = $state();
 
 	$effect(() => {
-		if (!videoEl) return;
-		videoEl.srcObject = tile.stream;
+		if (videoEl) videoEl.srcObject = tile.stream;
+		if (audioEl && tile.cameraOff && !tile.self) {
+			audioEl.srcObject = tile.stream;
+			void audioEl.play().catch(() => undefined);
+		}
 	});
 </script>
 
@@ -21,6 +25,13 @@
 		></video>
 	{:else}
 		<div class="placeholder" aria-hidden="true">{tile.displayName.slice(0, 1).toUpperCase()}</div>
+	{/if}
+	{#if tile.stream && tile.cameraOff && !tile.self}
+		<audio
+			bind:this={audioEl}
+			autoplay
+			aria-label={`${tile.displayName} audio`}
+		></audio>
 	{/if}
 	<figcaption>
 		<span class="name">{tile.self ? `${tile.displayName} (you)` : tile.displayName}</span>

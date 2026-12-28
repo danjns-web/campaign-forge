@@ -2,6 +2,13 @@
 
 Running log of what was built, tried and decided. Newest first.
 
+## 2026-12-28: camera-off audio playback fix
+
+- Fixed remote call tiles so camera-off or audio-only participants keep an audio player instead of losing their voice with the picture.
+- Added two regression tests and enabled Svelte compilation in the existing Vitest config.
+- Validation: 223/223 unit tests, svelte-check 0 errors / 0 warnings, production build and 9/9 Playwright tests.
+- Video remains a disabled draft pending Cloudflare Realtime setup and Dan's approval; no paid service was enabled.
+
 ## 2026-12-28 — larger maps, live rooms and a disabled video draft
 
 - Added larger map controls, pan/zoom and token/image editing while retaining old saved maps.
