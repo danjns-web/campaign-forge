@@ -3,11 +3,12 @@
 This folder holds the Worker code that talks to Cloudflare Realtime SFU.
 The browser never sees the SFU app secret.
 
-**Status: configured, media verification pending.** A Serverless SFU app named
+**Status: Realtime reachable, media verification pending.** A Serverless SFU app named
 `campaign-forge` has been created. Its App ID and App Secret are stored as Worker
-secrets, and the main Worker has been deployed. The join endpoint accepted a test
-membership, which was removed afterwards. Full media negotiation, a two-device
-call and a physical iPad camera/microphone test are still needed.
+secrets, and the main Worker has been deployed. A Worker fetch-binding defect was
+fixed: the join endpoint accepts memberships and publish now reaches Realtime. A
+temporary diagnostic membership was removed afterwards. Full media negotiation, a
+two-device call and a physical iPad camera/microphone test are still needed.
 
 ## Secrets
 

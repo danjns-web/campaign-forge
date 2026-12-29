@@ -169,8 +169,8 @@ npx cf deploy
 ```
 
 Realtime app values are stored as the Worker secrets `REALTIME_APP_ID` and
-`REALTIME_APP_SECRET`; see `live/calls/README.md`. Real device testing remains
-pending.
+`REALTIME_APP_SECRET`; see `live/calls/README.md`. The Worker fetch-binding fix is
+deployed; real device media testing remains pending.
 
 ## Licence
 

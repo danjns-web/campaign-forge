@@ -2,6 +2,19 @@
 
 Running log of what was built, tried and decided. Newest first.
 
+## 2026-12-29: Realtime fetch binding fix
+
+- Fixed the Worker passing an unbound `fetch` function to the SFU client, which caused
+  `Illegal invocation` before Realtime could be contacted. The client now calls
+  `globalThis.fetch` with the correct receiver, and a join-and-publish regression test
+  covers the behavior.
+- Removed the temporary diagnostic response code. The live join-and-publish check now
+  reaches Realtime and returns a specific SDP validation error for the deliberately
+  incomplete test SDP; this confirms API connectivity, not media playback.
+- Validation: 224/224 unit tests, svelte-check 0 errors / 0 warnings, production build
+  and 9/9 Playwright tests. The fixed Worker is deployed. A real two-device call and
+  physical iPad camera/microphone test remain pending.
+
 ## 2026-12-28: Realtime configured for calls
 
 - Activated Cloudflare Realtime with Dan's approval; checkout showed $0 due today. Created the Serverless SFU app `campaign-forge`, stored its App ID and App Secret as Worker secrets, added bindings and deployed.

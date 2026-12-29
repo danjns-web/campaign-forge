@@ -211,7 +211,8 @@ Still dormant / later:
 
 Status: larger map controls and live DM/player rooms are implemented and deployed.
 Cloudflare Realtime is configured and the app and Worker bindings are deployed.
-Full media negotiation, the two-device live-room trial and a real iPad
+A Worker fetch-binding defect was fixed and deployed; Realtime now answers publish
+requests. Full media negotiation, the two-device live-room trial and a real iPad
 camera/microphone test remain to be done.
 
 Goal: one link for the whole session: map, tokens, sheets, dice and faces, with no

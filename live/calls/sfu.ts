@@ -32,7 +32,8 @@ export class SfuClient {
 	constructor(
 		private appId: string,
 		private appSecret: string,
-		private fetchFn: FetchLike = fetch
+		// Cloudflare Workers requires fetch to be called with globalThis as its receiver.
+		private fetchFn: FetchLike = (input, init) => globalThis.fetch(input, init)
 	) {}
 
 	async createSession(): Promise<string> {

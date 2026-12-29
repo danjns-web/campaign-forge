@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
 	decideStartCall,
 	DEFAULT_MONTHLY_GB_BUDGET,
@@ -137,5 +137,61 @@ describe('room polling credentials', () => {
 			now
 		});
 		expect(response.status).toBe(200);
+	});
+});
+
+describe('SFU fetch binding', () => {
+	it('uses globalThis as the fetch receiver during publish', async () => {
+		const receivers: unknown[] = [];
+		const urls: string[] = [];
+		const mockFetch = function (this: unknown, input: string) {
+			receivers.push(this);
+			urls.push(input);
+			if (this !== globalThis) throw new TypeError('Illegal invocation');
+			const body = input.endsWith('/sessions/new')
+				? { sessionId: 'session-1' }
+				: {
+						tracks: [{ mid: '0', trackName: 'microphone' }],
+						sessionDescription: { type: 'answer', sdp: 'answer' }
+					};
+			return Promise.resolve(
+				new Response(JSON.stringify(body), {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' }
+				})
+			);
+		};
+		vi.stubGlobal('fetch', mockFetch);
+		try {
+			const store = new MemoryCallStore();
+			const env = { REALTIME_APP_ID: 'app-id', REALTIME_APP_SECRET: SECRET };
+			const now = () => Date.UTC(2026, 11, 28);
+			const joinedResponse = await handleCallsRequest({
+				request: jsonRequest('/calls/join', { roomName: 'Table', displayName: 'Dan' }),
+				env,
+				store,
+				now
+			});
+			expect(joinedResponse.status).toBe(200);
+			const joined = (await joinedResponse.json()) as { memberId: string; memberToken: string };
+			const response = await handleCallsRequest({
+				request: jsonRequest('/calls/publish', {
+					memberId: joined.memberId,
+					memberToken: joined.memberToken,
+					sessionDescription: { type: 'offer', sdp: 'offer' },
+					tracks: [{ mid: '0', trackName: 'microphone', kind: 'audio' }]
+				}),
+				env,
+				store,
+				now
+			});
+			expect(response.status).toBe(200);
+			expect(receivers).toEqual([globalThis, globalThis]);
+			expect(urls).toHaveLength(2);
+			expect(urls[0]).toContain('/sessions/new');
+			expect(urls[1]).toContain('/sessions/session-1/tracks/new');
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 });

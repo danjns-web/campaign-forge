@@ -119,7 +119,7 @@ function credentials(env: CallEnv): { appId: string; appSecret: string } | Respo
 function sfu(options: HandlerOptions): SfuClient | Response {
 	const creds = credentials(options.env);
 	if (creds instanceof Response) return creds;
-	return new SfuClient(creds.appId, creds.appSecret, options.fetchFn ?? fetch);
+	return new SfuClient(creds.appId, creds.appSecret, options.fetchFn);
 }
 
 async function handleJoin(
