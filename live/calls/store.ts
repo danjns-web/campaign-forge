@@ -1,5 +1,7 @@
 import type { CallStore, D1Like, MonthUsage, RoomMember } from './types.ts';
 
+const readyBindings = new WeakMap<D1Like, Promise<void>>();
+
 function emptyUsage(month: string): MonthUsage {
 	return { month, minutes: 0, estimatedGb: 0 };
 }
@@ -72,6 +74,15 @@ export class D1CallStore implements CallStore {
 	constructor(private db: D1Like) {}
 
 	async ensureReady(): Promise<void> {
+		let pending = readyBindings.get(this.db);
+		if (!pending) {
+			pending = this.createTables();
+			readyBindings.set(this.db, pending);
+		}
+		return pending;
+	}
+
+	private async createTables(): Promise<void> {
 		await this.db
 			.prepare(
 				`CREATE TABLE IF NOT EXISTS call_usage (
