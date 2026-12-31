@@ -1,7 +1,11 @@
 import {
+	CALL_LIMIT_ERROR,
 	decideStartCall,
 	estimateGb,
+	HEARTBEAT_WRITE_INTERVAL_MS,
 	monthKey,
+	MAX_CALL_CONFIRM_GRACE_MS,
+	MAX_CALL_MS,
 	parseBudget,
 	projectedUsage,
 	randomToken,
@@ -15,6 +19,7 @@ import { D1CallStore } from './store.ts';
 import type {
 	CallEnv,
 	CallStore,
+	D1Like,
 	FetchLike,
 	Publication,
 	RoomMember,
@@ -24,6 +29,8 @@ import type {
 const ICE_SERVERS = [{ urls: 'stun:stun.cloudflare.com:3478' }];
 const ROOM_NAME = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,62}$/;
 const DISPLAY_NAME = /^[A-Za-z0-9][A-Za-z0-9 _.'-]{0,38}$/;
+const d1Stores = new WeakMap<D1Like, D1CallStore>();
+const readyStores = new WeakMap<CallStore, Promise<void>>();
 
 export interface HandlerOptions {
 	request: Request;
@@ -42,7 +49,9 @@ export async function handleCallsRequest(options: HandlerOptions): Promise<Respo
 	}
 
 	if (options.request.method === 'GET' && action === 'room') {
-		return handleRoom(options, url, now);
+		const store = await resolveStore(options);
+		if (store instanceof Response) return store;
+		return handleRoom(options, store, url, now);
 	}
 	if (options.request.method !== 'POST') {
 		return json({ error: 'Use POST for this call action.' }, 405);
@@ -64,12 +73,27 @@ export async function handleCallsRequest(options: HandlerOptions): Promise<Respo
 
 	const store = await resolveStore(options);
 	if (store instanceof Response) return store;
-	await store.ensureReady();
-	await expireStaleMembers(store, options, now());
+
+	// These two polling actions are read-only unless heartbeat is due to refresh
+	// presence. In particular, neither may initialise or clean the D1 tables.
+	if (action === 'room') return handleRoom(options, store, url, now, body);
+	if (action === 'heartbeat') return handleHeartbeat(options, store, body, now);
+
+	const writeActions = new Set(['join', 'publish', 'subscribe', 'renegotiate', 'leave', 'continue']);
+	if (!writeActions.has(action)) {
+		return json({ error: 'Unknown call action.' }, 404);
+	}
+
+	await ensureReadyOnce(store);
+	// Cleanup is deliberately best-effort: a failed cleanup must not prevent a
+	// join or another legitimate write from succeeding. Leave excludes the
+	// member being removed so its own accounting and deletion still run.
+	const parsed = asRecord(body);
+	const excludeMemberId =
+		action === 'leave' && typeof parsed.memberId === 'string' ? parsed.memberId : undefined;
+	await expireStaleMembersBestEffort(store, options, now(), excludeMemberId);
 
 	switch (action) {
-		case 'room':
-			return handleRoom(options, url, now, body);
 		case 'join':
 			return handleJoin(options, store, body, now);
 		case 'publish':
@@ -78,10 +102,10 @@ export async function handleCallsRequest(options: HandlerOptions): Promise<Respo
 			return handleSubscribe(options, store, body, now);
 		case 'renegotiate':
 			return handleRenegotiate(options, store, body, now);
-		case 'heartbeat':
-			return handleHeartbeat(options, store, body, now);
 		case 'leave':
 			return handleLeave(options, store, body, now);
+		case 'continue':
+			return handleContinue(options, store, body, now);
 		default:
 			return json({ error: 'Unknown call action.' }, 404);
 	}
@@ -98,7 +122,21 @@ async function resolveStore(options: HandlerOptions): Promise<CallStore | Respon
 	if (!options.env.DB) {
 		return json({ error: 'Call storage is not bound on this server.' }, 503);
 	}
-	return new D1CallStore(options.env.DB);
+	let store = d1Stores.get(options.env.DB);
+	if (!store) {
+		store = new D1CallStore(options.env.DB);
+		d1Stores.set(options.env.DB, store);
+	}
+	return store;
+}
+
+function ensureReadyOnce(store: CallStore): Promise<void> {
+	let pending = readyStores.get(store);
+	if (!pending) {
+		pending = store.ensureReady();
+		readyStores.set(store, pending);
+	}
+	return pending;
 }
 
 function credentials(env: CallEnv): { appId: string; appSecret: string } | Response {
@@ -347,15 +385,38 @@ async function handleHeartbeat(
 	body: unknown,
 	now: () => number
 ): Promise<Response> {
-	const auth = await requireMember(store, body, now());
+	const t = now();
+	const auth = await requireMember(store, body, t);
 	if (auth instanceof Response) return auth;
-	await accrueMember(store, auth.member, now());
-	auth.member.lastSeen = now();
-	await store.putMember(auth.member);
+	if (callLimitReached(auth.member, t)) return callLimitResponse();
+
+	// Presence is refreshed at most once per interval. Usage is accounted when
+	// a member leaves or is cleaned up, not on every polling request.
+	if (t - auth.member.lastSeen >= HEARTBEAT_WRITE_INTERVAL_MS) {
+		auth.member.lastSeen = t;
+		await store.putMember(auth.member);
+	}
 	return json({
 		ok: true,
 		participants: await publicParticipants(store, auth.member.roomName, auth.member.id)
 	});
+}
+
+async function handleContinue(
+	options: HandlerOptions,
+	store: CallStore,
+	body: unknown,
+	now: () => number
+): Promise<Response> {
+	const t = now();
+	const auth = await requireMember(store, body, t);
+	if (auth instanceof Response) return auth;
+	// Keep going starts a new four-hour window. joined_at stores that window start,
+	// so no schema change is needed on the production table.
+	auth.member.joinedAt = t;
+	auth.member.lastSeen = t;
+	await store.putMember(auth.member);
+	return json({ ok: true, callWindowStart: t });
 }
 
 async function handleLeave(
@@ -364,25 +425,22 @@ async function handleLeave(
 	body: unknown,
 	now: () => number
 ): Promise<Response> {
-	const auth = await requireMember(store, body, now());
+	const t = now();
+	const auth = await requireMember(store, body, t);
 	if (auth instanceof Response) return auth;
 	await closeMemberMedia(options, auth.member);
-	await accrueMember(store, auth.member, now());
+	await accrueMember(store, auth.member, t);
 	await store.deleteMember(auth.member.id);
 	return json({ ok: true });
 }
 
 async function handleRoom(
 	options: HandlerOptions,
+	store: CallStore,
 	url: URL,
 	now: () => number,
 	body?: unknown
 ): Promise<Response> {
-	const store = await resolveStore(options);
-	if (store instanceof Response) return store;
-	await store.ensureReady();
-	await expireStaleMembers(store, options, now());
-
 	const parsed = asRecord(body);
 	const memberId =
 		typeof parsed.memberId === 'string' ? parsed.memberId : (url.searchParams.get('memberId') ?? '');
@@ -393,21 +451,21 @@ async function handleRoom(
 	if (requestTriesToSendSecret({ memberId, memberToken }, options.env.REALTIME_APP_SECRET)) {
 		return json({ error: 'The browser must not send the app secret or app id.' }, 400);
 	}
-	const member = await store.getMember(memberId);
-	if (!member || member.tokenHash !== (await sha256Hex(memberToken))) {
-		return json({ error: 'Join the room before reading who is present.' }, 401);
-	}
-	member.lastSeen = now();
-	await store.putMember(member);
+	const t = now();
+	const auth = await requireMember(store, { memberId, memberToken }, t);
+	if (auth instanceof Response) return auth;
+	if (callLimitReached(auth.member, t)) return callLimitResponse();
+
+	// Room presence is a read-only refresh of the participant list.
 	return json({
-		participants: await publicParticipants(store, member.roomName, member.id)
+		participants: await publicParticipants(store, auth.member.roomName, auth.member.id)
 	});
 }
 
 async function requireMember(
 	store: CallStore,
 	body: unknown,
-	now: number
+	_now: number
 ): Promise<{ member: RoomMember } | Response> {
 	const parsed = asRecord(body);
 	const memberId = typeof parsed.memberId === 'string' ? parsed.memberId : '';
@@ -416,21 +474,50 @@ async function requireMember(
 	if (!member || member.tokenHash !== (await sha256Hex(memberToken))) {
 		return json({ error: 'Join the room before using call controls.' }, 401);
 	}
-	member.lastSeen = now;
+	// Authentication must not mutate presence: heartbeat applies its own
+	// throttled write, and room presence never writes.
 	return { member };
 }
 
-async function expireStaleMembers(
+function callLimitReached(member: RoomMember, now: number): boolean {
+	// joined_at is the start of the current four-hour window. Keep going resets it.
+	return now > member.joinedAt + MAX_CALL_MS + MAX_CALL_CONFIRM_GRACE_MS;
+}
+
+function callLimitResponse(): Response {
+	return json({ error: CALL_LIMIT_ERROR }, 410);
+}
+
+async function expireStaleMembersBestEffort(
 	store: CallStore,
 	options: HandlerOptions,
-	now: number
+	now: number,
+	excludeMemberId?: string
 ): Promise<void> {
-	const members = await store.listAllMembers();
-	for (const member of members) {
-		if (now - member.lastSeen <= STALE_MEMBER_MS) continue;
-		await closeMemberMedia(options, member);
-		await accrueMember(store, member, now);
-		await store.deleteMember(member.id);
+	try {
+		const members = await store.listAllMembers();
+		for (const member of members) {
+			if (member.id === excludeMemberId) continue;
+			if (now - member.lastSeen <= STALE_MEMBER_MS) continue;
+			try {
+				await closeMemberMedia(options, member);
+			} catch {
+				// Media cleanup is best-effort too.
+			}
+			const usageUntil = Math.min(now, member.lastSeen + STALE_MEMBER_MS);
+			try {
+				await accrueMember(store, member, usageUntil);
+			} catch {
+				// Still remove the stale membership if usage accounting fails.
+			}
+			try {
+				await store.deleteMember(member.id);
+			} catch {
+				// A later write path can retry cleanup.
+			}
+		}
+	} catch {
+		// Cleanup must never turn a valid write path into a failure.
 	}
 }
 

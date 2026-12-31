@@ -16,7 +16,11 @@ import type { CallBudget, CallEnv, MonthUsage, RoomMember } from './types.ts';
 export const DEFAULT_MONTHLY_MINUTE_BUDGET = 2000;
 export const DEFAULT_MONTHLY_GB_BUDGET = 40;
 export const ESTIMATED_GB_PER_PARTICIPANT_MINUTE = 0.012;
-export const STALE_MEMBER_MS = 45_000;
+export const HEARTBEAT_WRITE_INTERVAL_MS = 30_000;
+export const STALE_MEMBER_MS = 150_000;
+export const MAX_CALL_MS = 4 * 60 * 60_000;
+export const MAX_CALL_CONFIRM_GRACE_MS = 5 * 60_000;
+export const CALL_LIMIT_ERROR = 'This call reached the 4 hour limit and has ended.';
 
 export function monthKey(now: number): string {
 	const d = new Date(now);

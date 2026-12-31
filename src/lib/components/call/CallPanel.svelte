@@ -24,7 +24,7 @@
 		return session.subscribe((next) => (snap = next));
 	});
 	onDestroy(() => {
-		void session.leave();
+		void session.destroy();
 	});
 
 	const audioDevices = $derived(snap.devices.filter((device) => device.kind === 'audioinput'));
@@ -37,7 +37,14 @@
 </script>
 
 <section class="call-panel" class:compact aria-label="Call">
-	{#if !snap.joined}
+	{#if snap.rejoinAvailable}
+		<div class="call-prompt" role="status">
+			<p class="prompt-message">{snap.notice}</p>
+			<button class="btn btn-primary prompt-button" type="button" onclick={() => session.rejoin()}>
+				Rejoin
+			</button>
+		</div>
+	{:else if !snap.joined}
 		<form class="join" onsubmit={onJoin}>
 			{#if presetRoom}
 				<p class="hint">This call uses the live room you are in.</p>
@@ -117,6 +124,21 @@
 			</div>
 		{/if}
 
+		{#if snap.prompt}
+			<div class="call-prompt" role="status">
+				<p class="prompt-message">{snap.prompt.message}</p>
+				<p class="countdown" aria-live="polite">{snap.prompt.countdownSeconds} seconds</p>
+				<button
+					class="btn btn-primary prompt-button"
+					type="button"
+					onclick={() =>
+						snap.prompt?.kind === 'idle' ? session.confirmPresent() : session.keepGoing()}
+				>
+					{snap.prompt.primaryLabel}
+				</button>
+			</div>
+		{/if}
+
 		<div class="strip" role="list">
 			{#each snap.tiles as tile (tile.id)}
 				<div role="listitem">
@@ -126,7 +148,7 @@
 		</div>
 	{/if}
 
-	{#if snap.notice}
+	{#if snap.notice && !snap.rejoinAvailable}
 		<p class="notice" role="status">{snap.notice}</p>
 	{/if}
 	{#if snap.error}
@@ -153,6 +175,34 @@
 	.error {
 		margin: 0.4rem 0 0;
 		font-size: 0.9rem;
+	}
+
+	.call-prompt {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0.65rem;
+		padding: 0.85rem;
+		border: 1px solid var(--line-strong);
+		border-radius: var(--radius-sm);
+		background: var(--panel-2);
+		font-size: 1.1rem;
+	}
+
+	.prompt-message,
+	.countdown {
+		margin: 0;
+		line-height: 1.4;
+	}
+
+	.countdown {
+		font-size: 1rem;
+		color: var(--muted);
+	}
+
+	.prompt-button {
+		min-height: 44px;
+		font-size: 1rem;
 	}
 
 	.hint,

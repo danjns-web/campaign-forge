@@ -1,5 +1,15 @@
 import type { CallParticipant, JoinResult, SessionDescription } from './types.ts';
 
+export class CallApiError extends Error {
+	constructor(
+		message: string,
+		public readonly status: number
+	) {
+		super(message);
+		this.name = 'CallApiError';
+	}
+}
+
 async function readError(response: Response): Promise<string> {
 	try {
 		const body = (await response.json()) as { error?: string };
@@ -16,7 +26,7 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(body)
 	});
-	if (!response.ok) throw new Error(await readError(response));
+	if (!response.ok) throw new CallApiError(await readError(response), response.status);
 	return (await response.json()) as T;
 }
 
@@ -70,6 +80,13 @@ export async function renegotiate(
 
 export async function heartbeat(memberId: string, memberToken: string) {
 	return postJson<{ ok: boolean; participants: CallParticipant[] }>('/calls/heartbeat', {
+		memberId,
+		memberToken
+	});
+}
+
+export async function continueCall(memberId: string, memberToken: string) {
+	return postJson<{ ok: boolean; callWindowStart: number }>('/calls/continue', {
 		memberId,
 		memberToken
 	});
